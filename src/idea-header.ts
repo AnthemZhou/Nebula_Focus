@@ -1,8 +1,8 @@
 import {App, setIcon} from 'obsidian';
 import {positionAnchoredPopover, preferPopoverInputFocus, watchPopoverViewport} from './mobile-popover';
 
-import {IdeaView, IdeaQuery, isHtmlElement, isIdeaView, isIdeaCell, isIdeaPropertyConfig, isIdeaQuery} from './idea-native';
-import {tableProfile} from './table-profile';
+import {IdeaView, IdeaQuery, isHtmlElement, isNativeTableView, isIdeaCell, isIdeaPropertyConfig, isIdeaQuery} from './idea-native';
+import {tableProfile, tableTags} from './table-profile';
 import {inheritPopoverTypography} from './tag-typography';
 type HeaderView = IdeaView & {
   theadEl: HTMLElement;
@@ -10,7 +10,7 @@ type HeaderView = IdeaView & {
   config: IdeaView['config'] & {query: IdeaQuery; getPropertyConfig(property: string): unknown};
 };
 function headerView(value: unknown): value is HeaderView {
-  return isIdeaView(value) && isHtmlElement(value.theadEl) && typeof value.getCellFromDom === 'function' &&
+  return isNativeTableView(value) && !!tableTags(value) && isHtmlElement(value.theadEl) && typeof value.getCellFromDom === 'function' &&
     typeof value.config.getPropertyConfig === 'function' && isIdeaQuery(value.config.query);
 }
 type HeaderBinding = {
@@ -54,7 +54,10 @@ export class IdeaHeaders {
         const anchor = target.closest<HTMLElement>('.bases-td');
         const label = anchor?.querySelector<HTMLElement>('.bases-table-header-name');
         if (typeof property !== 'string' || !anchor || !label) return false;
-        if (!this.manage?.(view, property, anchor, keyboard)) this.open(view, property, label, anchor, keyboard);
+        if (!this.manage?.(view, property, anchor, keyboard)) {
+          if (!tableProfile(view)) return false;
+          this.open(view, property, label, anchor, keyboard);
+        }
         return true;
       };
       const click = (event: MouseEvent) => {
@@ -77,13 +80,29 @@ export class IdeaHeaders {
   private editable(view: HeaderView): boolean {
     return view?._loaded !== false && !view?.isReadOnly && !view?.readOnly && !view?.queryController?.isReadOnly &&
       (!view?.queryController || view.queryController.view === view) &&
-      view?.type === 'table' && !!tableProfile(view) &&
+      view?.type === 'table' && !!tableTags(view) &&
       view.theadEl?.isConnected && typeof view.config.query?.saveFn === 'function';
   }
 
   private refreshLabels(binding: HeaderBinding) {
     const current = new Set<HTMLElement>();
-    if (this.editable(binding.view)) for (const label of binding.head.querySelectorAll<HTMLElement>('.bases-table-header-name')) {
+    const profile = tableProfile(binding.view);
+    const tags = tableTags(binding.view, profile);
+    const editable = this.editable(binding.view);
+    for (const label of binding.head.querySelectorAll<HTMLElement>('.bases-table-header-name')) {
+      const cell = binding.view.getCellFromDom(label);
+      const prop = isIdeaCell(cell) ? cell.prop : undefined;
+      const mode = prop?.startsWith('note.') ? tags?.[prop.slice(5)] : undefined;
+      const icon = label.closest('.bases-td')?.querySelector('.bases-table-header-icon');
+      const glyph = icon?.querySelector<HTMLElement>('.bui-tag-header-glyph');
+      if (mode && icon && glyph?.dataset.mode !== mode) {
+        const next = label.ownerDocument.createElement('span');
+        next.className = 'bui-tag-header-glyph'; next.dataset.mode = mode;
+        next.setAttribute('aria-hidden', 'true');
+        setIcon(next, mode === 'multi' ? 'tags' : 'tag');
+        glyph?.remove(); icon.prepend(next);
+      } else if (!mode) glyph?.remove();
+      if (!editable || (!profile && !mode)) continue;
       current.add(label);
       if (!binding.labels.has(label)) binding.labels.set(label,
         new Map(['tabindex', 'role', 'aria-label', 'title'].map(name => [name, label.getAttribute(name)])));
@@ -191,7 +210,7 @@ export class IdeaHeaders {
   prune() {
     this.pruneEditor();
     for (const binding of this.bindings.values()) if (!binding.head.isConnected ||
-        binding.view._loaded === false || !tableProfile(binding.view)) this.detach(binding);
+        binding.view._loaded === false || !tableTags(binding.view)) this.detach(binding);
   }
   private restoreLabel(label: HTMLElement, original: Map<string, string | null>) {
     for (const [name, value] of original) value === null ? label.removeAttribute(name) : label.setAttribute(name, value);
@@ -199,6 +218,7 @@ export class IdeaHeaders {
   private detach(binding: HeaderBinding) {
     if (this.editor?.binding === binding) this.close(this.editor);
     binding.head.removeEventListener('click', binding.click, true); binding.head.removeEventListener('keydown', binding.keydown, true);
+    for (const icon of binding.head.querySelectorAll('.bui-tag-header-glyph')) icon.remove();
     for (const [label, original] of binding.labels) this.restoreLabel(label, original);
     binding.labels.clear(); this.bindings.delete(binding.view);
   }

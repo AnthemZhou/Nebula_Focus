@@ -1,7 +1,8 @@
-import {Component, MarkdownView, Notice, type Plugin, type TAbstractFile, type TFile} from 'obsidian';
+import {Component, MarkdownView, Notice, type FileView, type Plugin, type TAbstractFile, type TFile, type View} from 'obsidian';
 
 import {isNativeTableViewMetadata, type IdeaViewMetadata} from './idea-native';
 import {tableTitleProfiles} from './table-profile';
+import {importedPageLabel, sourceId} from './page-tree';
 
 type Mapping = {property: string; sources: Set<IdeaViewMetadata>; conflict: boolean};
 type NativeTitleView = MarkdownView & {
@@ -24,6 +25,17 @@ function readOnly(view: IdeaViewMetadata): boolean {
 }
 function folder(path: string) {return path.slice(0, path.lastIndexOf('/') + 1);}
 
+function overrideTabTitle(view: View, label: () => string | undefined) {
+  const original = view.getDisplayText.bind(view), descriptor = Object.getOwnPropertyDescriptor(view, 'getDisplayText');
+  const display = () => label() || original();
+  view.getDisplayText = display;
+  return () => {
+    if (view.getDisplayText !== display) return;
+    if (descriptor) Object.defineProperty(view, 'getDisplayText', descriptor);
+    else delete (view as Partial<View>).getDisplayText;
+  };
+}
+
 /** A mapped record title follows a deliberate edit of the opened page's native
  * inline title. External renames and moves never rewrite record properties.
  * Navigation registers existing mappings only; nothing is inferred or persisted.
@@ -38,10 +50,11 @@ export class NativeTitleSync extends Component {
   private documents = new Map<Document, () => void>();
   private saves = new Map<NativeTitleView, () => void>();
   private presentations = new Map<NativeTitleView, Presentation>();
+  private databaseTabs = new Map<FileView, {title: string; restore: () => void}>();
   private titleSessions = new Map<HTMLElement, TitleSession>();
   private refreshQueued = false;
 
-  constructor(private plugin: Plugin, enabled = true) {super(); this.enabled = enabled;}
+  constructor(private plugin: Plugin, enabled = true, private databaseTitle?: (file: TFile) => string | undefined) {super(); this.enabled = enabled;}
 
   onload() {
     const {app} = this.plugin;
@@ -86,6 +99,7 @@ export class NativeTitleSync extends Component {
       this.epoch++; this.mappings.clear(); this.edits.clear(); this.intents.clear();
       for (const restore of [...this.saves.values()]) restore();
       for (const presentation of [...this.presentations.values()]) presentation.restore();
+      for (const tab of [...this.databaseTabs.values()]) tab.restore();
       this.titleSessions.clear();
     }
     else this.refreshTitles();
@@ -95,20 +109,18 @@ export class NativeTitleSync extends Component {
    * an opaque imported ID is sufficient; arbitrary business fields are never guessed. */
   private displayTitle(file: TFile): string | undefined {
     if (!this.enabled || this.stopped || file.extension !== 'md') return;
-    const front: Record<string, unknown> = this.plugin.app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+    const cache = this.plugin.app.metadataCache.getFileCache(file);
+    const front: Record<string, unknown> = cache?.frontmatter ?? {};
     const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
     const mapping = this.mappings.get(file);
     if (mapping && !mapping.conflict) {
       const title = text(front[mapping.property]);
-      if (title) return title;
+      if (title && !(front.nf_source_id && sourceId.test(title))) return title;
     }
-    const declared = text(front.title);
-    if (declared) return declared;
-    if (!/^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(file.basename)) return;
-    return text(front.aliases) ?? (Array.isArray(front.aliases) ? front.aliases.map(text).find(Boolean) : undefined);
+    return importedPageLabel(file.basename, front, cache?.headings?.find(h => h.level === 1)?.heading) ?? text(front.title);
   }
 
-  private queueRefresh() {
+  queueRefresh() {
     if (this.refreshQueued || !this.enabled || this.stopped) return;
     this.refreshQueued = true;
     queueMicrotask(() => {this.refreshQueued = false; this.refreshTitles();});
@@ -117,7 +129,23 @@ export class NativeTitleSync extends Component {
   private refreshTitles() {
     if (!this.enabled || this.stopped) return;
     const live = new Set<NativeTitleView>();
+    const liveDatabases = new Set<FileView>();
     this.plugin.app.workspace.iterateAllLeaves(leaf => {
+      if (leaf.view.getViewType?.() === 'bases' && this.databaseTitle) {
+        const view = leaf.view as FileView, title = view.file && this.databaseTitle(view.file);
+        if (!title) return;
+        liveDatabases.add(view);
+        const current = this.databaseTabs.get(view);
+        if (current?.title === title) return;
+        const refresh = () => (leaf as typeof leaf & {updateHeader?: () => void}).updateHeader?.();
+        if (current) current.title = title;
+        else {
+          const undo = overrideTabTitle(view, () => this.databaseTabs.get(view)?.title);
+          this.databaseTabs.set(view, {title, restore: () => {undo(); this.databaseTabs.delete(view); refresh();}});
+        }
+        refresh();
+        return;
+      }
       if (!(leaf.view instanceof MarkdownView)) return;
       const view = leaf.view as NativeTitleView, el = view.inlineTitleEl, file = view.file;
       if (!el || !file) return;
@@ -129,9 +157,7 @@ export class NativeTitleSync extends Component {
       }
       if (!title) return;
       if (!presentation) {
-        const original = view.getDisplayText.bind(view), descriptor = Object.getOwnPropertyDescriptor(view, 'getDisplayText');
-        const display = () => view.file && this.displayTitle(view.file) || original();
-        view.getDisplayText = display;
+        const restoreTitle = overrideTabTitle(view, () => view.file ? this.displayTitle(view.file) : undefined);
         const observer = new el.ownerDocument.defaultView!.MutationObserver(() => this.queueRefresh());
         observer.observe(el, {childList: true, characterData: true, subtree: true});
         const headingEl = view.titleEl;
@@ -139,10 +165,7 @@ export class NativeTitleSync extends Component {
         const restore = () => {
           this.saves.get(view)?.();
           observer.disconnect();
-          if (view.getDisplayText === display) {
-            if (descriptor) Object.defineProperty(view, 'getDisplayText', descriptor);
-            else delete (view as Partial<NativeTitleView>).getDisplayText;
-          }
+          restoreTitle();
           const state = this.presentations.get(view);
           for (const target of [el, headingEl]) if (target) {
             if (state && target.textContent === state.shown && view.file) target.textContent = view.file.basename;
@@ -168,6 +191,7 @@ export class NativeTitleSync extends Component {
       }
     });
     for (const [view, presentation] of this.presentations) if (!live.has(view)) presentation.restore();
+    for (const [view, tab] of this.databaseTabs) if (!liveDatabases.has(view)) tab.restore();
   }
 
   private allowed(mapping: Mapping): boolean {

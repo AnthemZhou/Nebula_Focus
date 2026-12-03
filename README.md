@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.6.0](https://img.shields.io/badge/version-1.6.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.6.0)
+[![Version 1.7.0](https://img.shields.io/badge/version-1.7.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.7.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -18,13 +18,13 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 手机「AI 记录」聊天与电脑外部 AI/CLI 接口共用字段校验、新建、更新及页面链接；支持 OpenAI、DeepSeek 和自定义兼容接口。配置与用法见 [AI 记录](docs/ai-recording.md)。
 
-1.6.0 支持识别 Notion 导出的 Markdown 与 CSV，按本地规则核算公式和汇总，并在手机底部直接输入 AI 记录。项目早期借鉴 Notion 数据库的展示，但不会把任意 Markdown 自动还原成完整的 Notion 数据库。
+1.7.0 可以从数据库单元格打开本地公式编辑器，预览并保存计算规则。笔记属性支持始终显示、折叠时隐藏和始终隐藏。侧栏用图标区分页面、数据库和文件夹。
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
 ### 功能
 
-- **清晰的页面侧栏。** 顶部左侧切换仓库，右侧放大镜搜索；同名文件夹与笔记合成一个入口，按「置顶、项目、页面」组织。页面和目录省略装饰图标，子项统一缩进。鼠标悬停时可置顶或新建子页，完整操作放在右键菜单；长标题右侧渐隐，停留约 300 毫秒后横向滚动，不再重复弹出全称。
+- **清晰的页面侧栏。** 顶部左侧切换仓库，右侧放大镜搜索；同名文件夹与笔记合成一个入口，按「置顶、项目、Database、页面」组织。图标标明条目类型，子项逐层缩进。鼠标悬停时可置顶或新建子页，完整操作放在右键菜单；长标题右侧渐隐，停留约 300 毫秒后横向滚动，不再重复弹出全称。
 - **同一个搜索入口。** 放大镜打开「直接搜索、标签、书签、文件列表」，包含仅在侧栏隐藏的笔记。桌面使用搜索面板；iPhone 使用全屏页面，顶部分类、底部输入框随软键盘避让。查询与数据未变时，来回切换分类复用结果和滚动位置，并保持键盘原来的打开或收起状态。
 - **简单的工作区。** 桌面主区顶部只显示当前页面标题，底层已有原生标签保留，切回原生外观即可恢复显示。左侧栏点击始终进入主内容区；正文内部链接、提醒来源和表格标题／页面图标默认打开右侧标签区，按住 Command / Ctrl 点击改为主内容区。已有目标页面与右侧标签区会被复用，插件不继续增加分栏或创建上下分屏。手机使用普通标签页，打开侧栏结果后自动收起抽屉。
 - **提醒事项首页。** 自动读取 Markdown 未完成任务与支持的截止日期，按逾期、今天、明天、后续日期和未设日期排列。可改页面名称、手动引用已有 `.base` 数据库；关闭启动选项后恢复上次工作页面。
@@ -40,7 +40,7 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.6.0.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.7.0.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，确认有 `main.js`、`manifest.json`、`styles.css`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/vault)。
@@ -134,13 +134,13 @@ npm test
 
 Nebula Focus makes local Markdown easier to browse and edit. Its navigation and typography take cues from Codex, while the mobile sidebar follows ChatGPT's restrained layout. Notes remain ordinary Markdown, properties and links that AI tools can read and edit directly.
 
-Version 1.6.0 adds Notion Markdown and CSV recognition, local formula and rollup calculations, and a mobile AI composer. See [AI recording and CLI](docs/ai-recording.md). The project initially borrowed from Notion's database presentation; it does not automatically turn arbitrary Markdown into a complete Notion database.
+Version 1.7.0 lets you open a local formula from a database cell, preview its result and save the rule. Notes support three property visibility modes. Sidebar icons distinguish pages, databases and folders. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
 ### Features
 
-- **Focused page navigation.** The vault picker sits at the top left, beside the Search magnifier. Matching folders and notes share one entry, organized under Pinned, Projects and Pages. Pages and folders omit decorative icons, with consistent child indentation. Hover actions pin entries or create children; full actions remain in the context menu. Long titles fade at the edge and scroll after about 300ms, without a duplicate full-title tooltip.
+- **Focused page navigation.** The vault picker sits at the top left, beside the Search magnifier. Matching folders and notes share one entry, organized under Pinned, Projects, Database and Pages. Icons identify each entry type, and indentation shows its depth. Hover actions pin entries or create children; full actions remain in the context menu. Long titles fade at the edge and scroll after about 300ms, without a duplicate full-title tooltip.
 - **One search entry.** Search offers Direct Search, Tags, Bookmarks and Files, including sidebar-hidden notes. Desktop uses a panel; iPhone uses a full-screen page with top categories and a bottom input above the software keyboard. Switching categories reuses results and scroll positions while the query and data are unchanged, preserving the keyboard's open or dismissed state.
 - **A simple workspace.** Desktop shows only the current page title above the main region. Existing native tabs remain underneath and reappear in native appearance. Sidebar clicks always open the main content region. Internal content links, reminder sources and table titles/page icons open the right-hand tab group; Command / Ctrl-click opens them in the main region. Existing target pages and right-hand groups are reused rather than adding more splits or creating top/bottom panes. Mobile uses ordinary tabs and dismisses the drawer after opening a sidebar result.
 - **Reminders.** Read unfinished Markdown tasks and supported page deadlines, grouped into overdue, today, tomorrow, later dates and undated items. Rename the page or reference existing `.base` databases; disable startup opening to resume the previous page.
@@ -156,7 +156,7 @@ Automatic Bases, finance summaries and record layouts retain existing configurat
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.6.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.7.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, containing `main.js`, `manifest.json` and `styles.css`.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/vault) in a separate test vault.

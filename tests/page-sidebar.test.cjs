@@ -52,6 +52,7 @@ function fixture(initial, initialEnabled = true, options = {}) {
     get view() {return activeType === 'markdown' ? new FileView(find(active), this) : new View(this, activeType);}};
   const app = {metadataCache: {...metadataEvents, getFileCache: file => metadata.get(file.path) ?? {}},
     vault: {...vaultEvents, configDir: '.obsidian', getRoot: () => root, getName: () => '测试库', getAbstractFileByPath: path => find(path),
+    getFileByPath(path) {const entry = find(path); return entry instanceof TFile ? entry : null;},
     async cachedRead(file) {reads.push(file.path); return readBody(file);},
     adapter: {async exists(path) {return disk.has(path);}, async read(path) {reads.push(path); if (!disk.has(path)) throw new Error('ENOENT'); return disk.get(path);}},
     async createFolder(path) {created.push({folder: path}); const parent = find(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'); parent.children.push(new TFolder(path, []));},
@@ -269,8 +270,8 @@ test('pin buttons toggle pages and folder projects without navigation; pinned se
     f.root.children.push(new (f.find('Home').constructor)('Finance', [new (f.find('Alpha.md').constructor)('Finance/Workbench.md')]));
     await f.view.onOpen();
     const finance = f.row('Finance');
-    assert.equal(finance.querySelector('.bui-page-icon'), null, 'plain folders do not add a different title offset');
-    assert.equal(f.row('Home').querySelector('.bui-page-icon'), null);
+    assert.equal(finance.querySelector('.bui-page-icon').dataset.icon, 'folder');
+    assert.equal(f.row('Home').querySelector('.bui-page-icon').dataset.icon, 'file-text');
     assert.ok(finance.querySelector('.bui-page-disclosure'));
     f.click(finance.querySelector('.bui-page-pin')); await f.settle();
     f.click(f.row('Alpha.md').querySelector('.bui-page-pin')); await f.settle();
@@ -285,6 +286,69 @@ test('pin buttons toggle pages and folder projects without navigation; pinned se
     assert.deepEqual(f.sidebar.settings.favorites, ['Alpha.md']); assert.ok(f.row('Finance'));
     assert.equal(f.row('Finance').querySelector('.bui-page-pin').getAttribute('aria-pressed'), 'false');
     assert.deepEqual(f.created, []);
+  } finally {f.close();}
+});
+
+test('desktop and mobile show the entry type in front of tree and pinned titles while disclosure remains separate', async () => {
+  const source = '00000000-0000-4000-a000-000000000001';
+  for (const mobile of [false, true]) {
+    const collection = 'Team/Records/' + source;
+    const f = fixture({expanded:['Team', 'Team/Records', collection], favorites:[collection,'Alpha.md']}, true, {mobile});
+    try {
+      const File = f.find('Alpha.md').constructor, Folder = f.find('Home').constructor;
+      const file = path => new File(path);
+      f.root.children.push(file('List.base'),new Folder('Team',[
+        ...['schema.json','manifest.json','index.json','Team.md'].map(name=>file('Team/'+name)),
+        new Folder('Team/Records',[new Folder(collection,[file(collection+'/Row.md')])]),
+        new Folder('Team/Bases',[file('Team/Bases/'+source+'.base')]),
+      ]));
+      await f.view.onOpen();
+      for (const [path,icon] of [['Team','file-text'],['List.base','table-2'],['Team/Records','folder'],
+        [collection,'table-2'],[collection+'/Row.md','file-text'],['Alpha.md','file-text']]) {
+        const row = f.row(path), glyph = row.querySelector('.bui-page-icon');
+        assert.equal(glyph.dataset.icon,icon);
+        assert.equal(glyph.getAttribute('aria-hidden'),'true');
+        assert.ok(glyph.nextElementSibling.matches('.bui-page-title'));
+      }
+      assert.equal(f.row(collection).querySelector('.bui-page-disclosure').dataset.icon,'chevron-right');
+      assert.equal(f.row(collection+'/Row.md').getAttribute('aria-level'),'4');
+      const pinned = [...f.doc.querySelectorAll('.bui-page-favorite-open .bui-page-icon')];
+      assert.deepEqual(pinned.map(glyph=>glyph.dataset.icon),['table-2','file-text']);
+    } finally {f.close();}
+  }
+});
+
+test('exported database indexes open their Markdown and update their page and pin glyphs from metadata alone', async () => {
+  const f = fixture({expanded:['Home'], favorites:['Home']});
+  try {
+    const note=f.find('Home.md'), File=note.constructor, Folder=f.find('Home').constructor;
+    const base=new File('Bases/Home.base'), csv=new File('Home_all.csv');
+    f.root.children.push(new Folder('Bases',[base]),csv); csv.parent=f.root;
+    f.app.metadataCache.getFirstLinkpathDest=(target,source)=>source==='Home.md' ? f.find(target) : null;
+    const part=(type,start,end)=>({type,position:{start:{offset:start},end:{offset:end}}});
+    const h1=part('heading',0,6), opening=part('paragraph',8,28), h2=part('heading',32,39);
+    const headings=[{...h1,level:1,heading:'Home'},{...h2,level:2,heading:'记录页面'}];
+    const embed={...opening,link:'Bases/Home.base#Main'};
+    const cache={headings,sections:[h1,opening,h2,part('list',43,99)],embeds:[embed]};
+    f.metadata.set('Home.md',cache);
+    f.sidebar.onload();
+    await f.view.onOpen();
+    const icons=()=>[f.row('Home').querySelector('.bui-page-icon'),f.doc.querySelector('.bui-page-favorite .bui-page-icon')].map(el=>el.dataset.icon);
+    assert.deepEqual(icons(),['table-2','table-2']);
+    assert.ok(f.row('Home').querySelector('.bui-page-disclosure')); f.click(f.row('Home').querySelector('.bui-page-title'));await f.settle();
+    assert.equal(f.opens.at(-1).path,'Home.md');
+    const check=(data,expected)=>{
+      f.metadata.set(note.path,data); f.app.metadataCache.trigger('changed',note);
+      assert.deepEqual(icons(),[expected,expected]);
+    };
+    check({...cache,headings:headings.slice(0,1)},'file-text');
+    check({...cache,embeds:[{...embed,link:'Missing.base'}]},'file-text');
+    check({...cache,sections:[h1,part('paragraph',7,28),h2]},'file-text');
+    check({...cache,sections:[h1,part('paragraph',8,12),opening,h2]},'file-text');
+    check({...cache,headings:headings.slice(0,1),links:[{link:'Home_all.csv'}]},'table-2');
+    check({...cache,sections:[h1,opening,part('table',30,31),h2],embeds:[],links:[{link:'Home_all.csv'}]},'table-2');
+    check({...cache,sections:[h1,opening,part('table',30,31),h2],embeds:[],links:[{link:'Other_all.csv'}]},'file-text');
+    assert.ok(!f.reads.includes('Home.md'));
   } finally {f.close();}
 });
 
@@ -372,14 +436,14 @@ test('non-file content clears stale selection, while sidebar focus and duplicate
     f.setActiveType('nebula-reminders');
     assert.equal(f.app.workspace.getActiveFile().path, 'Home.md', 'host still reports its last file in a non-file view');
     f.app.workspace.trigger('active-leaf-change'); f.app.workspace.trigger('file-open', f.find('Home.md'));
-    await f.settle(); assert.equal(selected().length, 0); assert.equal(renders, 1);
-    f.app.workspace.trigger('active-leaf-change'); await f.settle(); assert.equal(renders, 1, 'unchanged non-file selection does not rerender');
+    await f.settle(); assert.equal(selected().length, 0); assert.equal(renders, 0);
+    f.app.workspace.trigger('active-leaf-change'); await f.settle(); assert.equal(renders, 0, 'unchanged non-file selection does not rerender');
     f.setActive('Alpha.md'); f.app.workspace.trigger('active-leaf-change'); f.app.workspace.trigger('file-open', f.find('Alpha.md'));
-    await f.settle(); assert.equal(selected().length, 1); assert.equal(selected()[0], f.row('Alpha.md')); assert.equal(renders, 2);
+    await f.settle(); assert.equal(selected().length, 1); assert.equal(selected()[0], f.row('Alpha.md')); assert.equal(renders, 0);
     f.focusSidebar(); f.app.workspace.trigger('active-leaf-change', f.view.leaf); await f.settle();
-    assert.equal(selected()[0], f.row('Alpha.md')); assert.equal(renders, 2, 'focusing a sidebar retains the actual content page selection');
+    assert.equal(selected()[0], f.row('Alpha.md')); assert.equal(renders, 0, 'focusing a sidebar retains the actual content page selection');
     f.setActiveType('empty'); f.app.workspace.trigger('active-leaf-change'); f.sidebar.onunload(); await f.settle();
-    assert.equal(renders, 2, 'unload cancels queued selection refresh');
+    assert.equal(renders, 0, 'unload cancels queued selection refresh');
   } finally {f.close();}
 });
 
@@ -1150,13 +1214,13 @@ test('independent search includes sidebar-hidden notes but excludes system/trash
     for (const path of ['.obsidian', '.trash', 'Nebula Views', 'CustomSettings'])
       f.root.children.push(new Folder(path, [new File(`${path}/Private.md`)]));
     f.root.children.push(new File('Database.base'));
-    await f.view.onOpen(); assert.equal(f.doc.querySelectorAll('.bui-page-row').length, 0);
+    await f.view.onOpen(); assert.equal(f.doc.querySelectorAll('.bui-page-row').length, 1);
     f.click(f.doc.querySelector('.bui-pages-search-button')); const modal = f.modals.at(-1);
     const paths = [...modal.contentEl.querySelectorAll('.bui-sidebar-search-path')].map(el => el.textContent);
     assert.deepEqual(paths.sort(), ['Alpha.md', 'Home.md', 'Home/Child.md', 'Zebra.md']);
     const alpha = [...modal.contentEl.querySelectorAll('.bui-sidebar-search-result')].find(el => el.querySelector('.bui-sidebar-search-title').textContent === 'Alpha');
     f.click(alpha); await f.settle(); assert.deepEqual(f.opens, [{path: 'Alpha.md', mode: false}]);
-    assert.equal(f.doc.querySelectorAll('.bui-page-row').length, 0); assert.deepEqual(f.sidebar.settings.hiddenPaths, hiddenPaths);
+    assert.equal(f.doc.querySelectorAll('.bui-page-row').length, 1); assert.deepEqual(f.sidebar.settings.hiddenPaths, hiddenPaths);
     assert.deepEqual(f.writes, []); assert.deepEqual(f.created, []);
   } finally {f.close();}
 });

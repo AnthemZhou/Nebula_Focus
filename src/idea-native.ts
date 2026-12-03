@@ -123,7 +123,7 @@ export type EditableIdeaView = IdeaView & {
 };
 export function isEditableIdeaView(value: unknown): value is EditableIdeaView {
   try {
-    return isIdeaView(value) && isHtmlElement(value.containerEl) &&
+    return isNativeTableView(value) && isHtmlElement(value.containerEl) &&
       typeof value.getCellFromDom === 'function' && typeof value.updateProperty === 'function';
   } catch {return false;}
 }

@@ -148,8 +148,8 @@ test('renaming back, repeated focus sessions and retrying a failed save without 
 });
 
 test('mapped labels replace native UUID headers and inline titles without renaming on open, focus or blur',async t=>{
-  const id='40f8af0b-ac3f-811c-af67-c1c6e5f190af';
-  const f=fixture(t,{basename:id,aliases:['导入时旧别名'],value:'LUXURY MAPPING｜外包付款8000元'});
+  const id='00000000-0000-4000-a000-000000000001';
+  const f=fixture(t,{basename:id,aliases:['导入时旧别名'],value:'示例项目甲｜测试记录'});
   assert.equal(f.el.textContent,f.raw['流水摘要']);assert.equal(f.leaves[0].header,f.raw['流水摘要']);
   f.focus();f.commit('blur');await f.flush();
   assert.equal(f.nativeAttempts.length,0,'projecting a label is never a native rename request');
@@ -162,7 +162,7 @@ test('mapped labels replace native UUID headers and inline titles without renami
 });
 
 test('already-open imported IDs use aliases after restart; ordinary names and arbitrary fields are not guessed',async t=>{
-  const id='40f8af0bac3f811caf67c1c6e5f190af';
+  const id='0000000000004000a000000000000002';
   const f=fixture(t,{basename:id,aliases:['来自已有别名的标题'],remember:false});
   assert.equal(f.el.textContent,'来自已有别名的标题');assert.equal(f.leaves[0].header,'来自已有别名的标题');
   f.focus();f.input('用户给的新名字');f.commit();await f.rename('用户给的新名字');f.event('blur');await f.flush();
@@ -186,7 +186,7 @@ test('metadata refresh preserves a focused IME draft and Escape restores the rea
 });
 
 test('the breadcrumb final title shares the readable label and safe native editing, without changing path prefixes',async t=>{
-  const id='40f8af0b-ac3f-811c-af67-c1c6e5f190af',f=fixture(t,{basename:id});
+  const id='00000000-0000-4000-a000-000000000001',f=fixture(t,{basename:id});
   assert.equal(f.heading.textContent,'导入时的标题');assert.equal(f.doc.querySelector('.view-header-title-parent').textContent,'Records /');
   const dispatch=(type,options={})=>{const Event=type==='keydown'?f.doc.defaultView.KeyboardEvent:f.doc.defaultView.Event;f.heading.dispatchEvent(new Event(type,{bubbles:true,...options}));};
   dispatch('focus');dispatch('blur');await f.flush();assert.equal(f.nativeAttempts.length,0);assert.equal(f.file.basename,id);

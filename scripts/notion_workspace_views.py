@@ -1,5 +1,7 @@
 """Translate captured Notion table views and schemas into native Obsidian Bases."""
 import json
+from urllib.parse import unquote
+from uuid import UUID
 
 
 def quote(value):
@@ -10,7 +12,7 @@ FIELD_TYPES = {
     "title": "text", "rich_text": "text", "text": "text", "url": "text",
     "email": "text", "phone_number": "text", "number": "number", "checkbox": "checkbox",
     "date": "date", "select": "select", "status": "select", "multi_select": "multi-select",
-    "relation": "relation", "file": "attachment", "files": "attachment",
+    "relation": "relation", "people": "people", "file": "attachment", "files": "attachment",
 }
 DIRECTIONS = {"ascending": "ASC", "descending": "DESC"}
 
@@ -26,6 +28,20 @@ def record_metadata(schema, folder, source_id):
             fields[name] = {"readOnly": True}
             continue
         field = {"type": FIELD_TYPES[kind]}
+        if kind == "date" and definition.get("nf_datetime"):
+            field["type"] = "datetime"
+        if kind == "relation":
+            relation = definition.get("relation") or definition
+            reference = relation.get("data_source_id") or relation.get("dataSourceUrl") or definition.get("dataSourceUrl")
+            if reference:
+                target = str(UUID(reference.strip("{}").removeprefix("collection://")))
+                field.update(targetCollection=target, targetFolder=f"{folder}/Records/{target}")
+                dual = relation.get("dual_property") or {}
+                inverse = dual.get("synced_property_name")
+                if relation.get("type") != "single_property" and isinstance(inverse, str) and inverse.strip():
+                    field["inverseProperty"] = inverse
+        if kind == "people":
+            field["people"] = definition.get("nf_people", [])
         if field["type"] in ("select", "multi-select"):
             options = definition.get(kind, {}).get("options", definition.get("options", []))
             field["options"] = [option["name"] if isinstance(option, dict) else option for option in options]
@@ -62,6 +78,8 @@ def table_filter(rule, local_id, record_path):
     value = rule.get("value", {}).get("value")
     if value is None:
         raise ValueError(f"Missing active filter value for {op}")
+    if op == "checkbox_is" and isinstance(value, bool):
+        return field if value else "!" + field
     if op in ("enum_is", "string_is", "enum_is_not"):
         return field + (" != " if op == "enum_is_not" else " == ") + quote(value)
     if op == "string_contains":
@@ -70,6 +88,19 @@ def table_filter(rule, local_id, record_path):
         path = record_path[local_id(value)].removesuffix(".md")
         return "list(" + field + ").contains(link(" + quote(path) + "))"
     raise ValueError(f"Unsupported Notion filter {op}")
+
+
+def column_wrap(config, schema, title, title_column):
+    """Resolve Notion's per-view column preferences, including the synthetic title column."""
+    names = {unquote(p["id"]): name for name, p in schema.items() if isinstance(p.get("id"), str)}
+    result = {}
+    for field in config.get("properties", []):
+        if not isinstance(field.get("wrap"), bool):
+            continue
+        name = field.get("property_name") or names.get(unquote(field.get("property_id") or ""))
+        if name in schema:
+            result[title_column if name == title else "note." + name] = field["wrap"]
+    return result
 
 
 def make_base(views, schemas, folder, local_id, record_path, native_views):
@@ -112,6 +143,9 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
                                  "attachments": [n for n, f in records["fields"].items()
                                                  if f.get("type") == "attachment"]},
                  "nebulaRecords": records}
+        overrides = column_wrap(config, schema, title, col)
+        if overrides:
+            local["nebulaTable"]["columnWrap"] = overrides
         if view.get("sorts"):
             local["sort"] = [{"property": prop(s["property"]), "direction": DIRECTIONS[s["direction"]]}
                              for s in view["sorts"]]

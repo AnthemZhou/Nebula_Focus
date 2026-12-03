@@ -1,5 +1,5 @@
 import {supportsIdeaTagCell} from './idea-tag-support';
-import {tableProfile} from './table-profile';
+import {applyColumnWrap, columnWraps, tableProfile} from './table-profile';
 import {isUnavailableValue} from './unavailable-value';
 import {isTableRelationProperty, isTableTagProperty, RELATION_LINK_SELECTOR} from './semantic-property';
 
@@ -98,7 +98,7 @@ type State = {
   originalMultiline: boolean;
   originalUpdate: LayoutView['updateVirtualDisplay']; originalRect: LayoutView['getCellRect']; originalClosest: LayoutView['getClosestCellIndexWithinGroup'];
   heights: Map<IdeaFile, {key: string; height: number}>; groups: GroupLayout[];
-  widths: number[]; width: number; frozen: number; frozenWidth: number; busy: boolean; frame: number; observer: MutationObserver;
+  widths: number[]; width: number; frozen: number; frozenWidth: number; busy: boolean; frame: number; backgroundFrame: number; backgroundBatch: boolean; observer: MutationObserver;
   resize: ResizeObserver; onInput: EventListener; onKey: EventListener; signature: string; autoWidthKey: string;
   resizing: boolean; resizeKind: 'pointer' | 'drag' | null; onResizeStart: EventListener; onResizeEnd: EventListener; epoch: number;
   perf: {resizeStarts: number; resizeEnds: number; dragStarts: number; ignoredPointerCancels: number; lastResizeEnd: string; layouts: number; previewLayouts: number; measurementBatches: number; measuredRows: number; lastLayoutMs: number; maxPreviewLayoutMs: number; lastMeasureMs: number};
@@ -195,8 +195,9 @@ function cellStrip(value: unknown): value is CellStrip {
  * Include the fixed prefix in that same virtual row, preserving editor identity
  * and leaving intermediate offscreen cells unmounted. */
 function virtualStrip(row: {virtualize(widths: number[], start: number, end: number): unknown},
-  widths: number[], start: number, end: number, frozen: number, scroll: number) {
+  widths: number[], start: number, end: number, frozen: number) {
   if (!frozen || !cellStrip(row) || row.cells.length !== widths.length) {
+    if (cellStrip(row)) for (const cell of row.cells) cell.el.classList.remove('bui-notion-frozen-cell');
     row.virtualize(widths, start, end); return;
   }
   const visible: HTMLElement[] = [];
@@ -205,7 +206,7 @@ function virtualStrip(row: {virtualize(widths: number[], start: number, end: num
     const el = row.cells[i].el, width = widths[i], pinned = i < frozen;
     el.classList.toggle('bui-notion-frozen-cell', pinned);
     if (pinned || (x + width >= start && x <= end)) {
-      styles(el, {'inset-inline-start': `${x + (pinned ? scroll : 0)}px`, width: `${width}px`});
+      styles(el, {'inset-inline-start': `${x}px`, width: `${width}px`});
       visible.push(el);
     }
     x += width;
@@ -249,7 +250,8 @@ function valueKey(entry: LayoutEntry, properties: string[]): string {
 export class IdeaRowHeights {
   private states = new Map<unknown, State>();
   private failed = new WeakSet<object>();
-  constructor(private afterRender?: (view: unknown) => void) {}
+  constructor(private afterRender?: (view: unknown) => void,
+    private decorateMeasurement?: (row: HTMLElement, view: IdeaView, file: IdeaFile) => void) {}
 
   /** Attach after presentation classes and column-width clamps. True requests
    * one updateVirtualDisplay call; unchanged periodic scans return false.
@@ -259,7 +261,8 @@ export class IdeaRowHeights {
     const host = view.queryController?.viewContainerEl;
     if (!isHtmlElement(host)) return this.release(view);
     const profile = tableProfile(view);
-    if (!profile || (!profile.wrap && frozenIndex(view) < 0) || !host.isConnected || view._loaded === false) return this.release(view);
+    if (!profile || (!profile.wrap && !Object.values(profile.columnWrap ?? {}).includes(true) && frozenIndex(view) < 0) ||
+        !host.isConnected || view._loaded === false) return this.release(view);
     if (this.failed.has(view)) return false;
     const current = this.states.get(view);
     if (current) {
@@ -280,16 +283,19 @@ export class IdeaRowHeights {
     const state: State = {view, host, patches: [], createRow, measureRow,
       originalMultiline: view.containerEl.classList.contains('mod-multiline'),
       originalUpdate: view.updateVirtualDisplay.bind(view), originalRect: view.getCellRect.bind(view), originalClosest: view.getClosestCellIndexWithinGroup.bind(view),
-      heights: new Map(), groups: [], widths: [], width: 0, frozen: 0, frozenWidth: 0, busy: false, frame: 0,
+      heights: new Map(), groups: [], widths: [], width: 0, frozen: 0, frozenWidth: 0, busy: false, frame: 0, backgroundFrame: 0, backgroundBatch: false,
       observer: new win.MutationObserver(records => {
         const transient = transientMutationNodes(view, records);
-        if (records.some(record => affectsRowGeometry(view, record, transient))) this.schedule(state, true);
+        const changed = new Set<Node>();
+        for (const record of records) if (affectsRowGeometry(view, record, transient)) changed.add(record.target);
+        if (changed.size) this.invalidateTargets(state, changed);
       }),
       resize: new win.ResizeObserver(() => {
         if (state.resizing) return;
         const next = this.signature(state);
         if (next !== state.signature) {state.signature = next; this.schedule(state, true);}
-      }), onInput: () => this.schedule(state, true), onKey: event => this.pageKey(state, event as KeyboardEvent), signature: '', autoWidthKey: '',
+      }), onInput: event => {if (event.target instanceof win.Node) this.invalidateTargets(state, [event.target]);},
+      onKey: event => this.pageKey(state, event as KeyboardEvent), signature: '', autoWidthKey: '',
       resizing: false, resizeKind: null, epoch: 0, onResizeStart: event => this.beginResize(state, event), onResizeEnd: event => this.resizeEndEvent(state, event),
       perf: {resizeStarts: 0, resizeEnds: 0, dragStarts: 0, ignoredPointerCancels: 0, lastResizeEnd: '', layouts: 0, previewLayouts: 0, measurementBatches: 0, measuredRows: 0, lastLayoutMs: 0, maxPreviewLayoutMs: 0, lastMeasureMs: 0}};
     for (const name of ['updateVirtualDisplay', 'getCellRect', 'getClosestCellIndexWithinGroup'] as const) {
@@ -329,6 +335,19 @@ export class IdeaRowHeights {
       state.frame = 0; this.update(state);
     });
   }
+  private invalidateTargets(state: State, targets: Iterable<Node>) {
+    const files = new Map(state.view.rows.map((row: LayoutRow) => [row.el, row.entry?.file]));
+    for (const target of targets) {
+      const el = target.nodeType === 1 ? target as Element : target.parentElement;
+      const row = el?.closest<HTMLElement>('.bases-tr');
+      const file = row && files.get(row);
+      if (!file) {this.schedule(state, true); return;}
+      // Async links and native inputs in a recycled row only affect that row.
+      const cached = state.heights.get(file);
+      if (cached) cached.key = '';
+    }
+    this.schedule(state);
+  }
   private beginResize(state: State, event: Event) {
     const target = event.target as Element | null;
     if (!target?.closest('.bases-table-header-resizer') || !state.view.theadEl.contains(target)) return;
@@ -362,13 +381,6 @@ export class IdeaRowHeights {
   isResizing(): boolean {return [...this.states.values()].some(state => state.resizing);}
   /** Local diagnostics for regression checks; no logging, persistence or telemetry. */
   stats() {return [...this.states.values()].map(state => ({name: state.view.config.name, resizing: state.resizing, resizeKind: state.resizeKind, ...state.perf}));}
-  private measurementKey(state: State, entry: LayoutEntry, key: string): string {
-    const active = state.host.ownerDocument.activeElement as HTMLElement | null;
-    const live = active && state.view.rows.find((row: LayoutRow) => row.entry?.file === entry.file && row.el.contains(active));
-    const title = tableProfile(state.view)?.titleProperty;
-    const properties = [...state.view.data.properties, 'note.nf_unavailable_fields', ...(title ? [`note.${title}`] : [])];
-    return `${key}|${valueKey(entry, properties)}${live ? `|editing:${active?.textContent}:${active?.className}:${active?.style.cssText}` : ''}`;
-  }
   private createMeasurement(state: State, entry: LayoutEntry, widths: number[]): HTMLElement {
     const active = state.host.ownerDocument.activeElement;
     const existing = state.view.rows.find((row: LayoutRow) => row.entry?.file === entry.file);
@@ -409,6 +421,7 @@ export class IdeaRowHeights {
         typeof value === 'string' && isUnavailableValue(entry.getRawProperty?.(value)));
     } catch { /* An unsupported metadata accessor leaves the native value visible. */ }
     for (const cell of cells) {
+      applyColumnWrap(cell, profile, cell.dataset.property ?? '');
       const index = state.view.data.properties.indexOf(cell.dataset.property ?? '');
       const nativeCell = state.measureRow.cells?.find((candidate: LayoutCell) => candidate.prop === cell.dataset.property);
       cell.classList.toggle('bui-tag-picker-cell', supportsIdeaTagCell(state.view, nativeCell,
@@ -470,11 +483,13 @@ export class IdeaRowHeights {
         // Auto height above already lets the natural vertical content expand.
       }
     }
+    this.decorateMeasurement?.(row, state.view, entry.file);
     return row;
   }
   private readHeight(row: HTMLElement, width: number): number {
     const scale = row.getBoundingClientRect().width / width || 1;
     return Math.ceil(Math.max(32, ...Array.from(row.children).map(cell => {
+      if (cell.getAttribute('data-bui-cell-wrap') === 'false') return 0;
       const inner = cell.querySelector<HTMLElement>('.bases-table-cell');
       return (inner?.getBoundingClientRect().height ?? 0) / scale + 1;
     })));
@@ -482,18 +497,47 @@ export class IdeaRowHeights {
   /** Prepare every invalid row while detached, then write once and read once.
    * This avoids a synchronous browser layout for each database entry.
    */
-  private measureEntries(state: State, entries: LayoutEntry[], widths: number[], key: string) {
+  private measureEntries(state: State, widths: number[], key: string, top: number, bottom: number, gap: number) {
     const started = state.host.ownerDocument.defaultView!.performance.now();
     const pending: {entry: LayoutEntry; key: string; row: HTMLElement; height?: number}[] = [];
-    const seen = new Set<IdeaFile>();
     const fragment = state.host.ownerDocument.createDocumentFragment();
-    for (const entry of entries) {
-      if (seen.has(entry.file)) continue;
-      seen.add(entry.file);
-      const entryKey = this.measurementKey(state, entry, key);
-      if (state.heights.get(entry.file)?.key === entryKey) continue;
+    const active = state.host.ownerDocument.activeElement as HTMLElement | null;
+    const editing = active && state.view.rows.find((row: LayoutRow) => row.el.contains(active))?.entry;
+    const title = tableProfile(state.view)?.titleProperty;
+    const properties = [...state.view.data.properties, 'note.nf_unavailable_fields', ...(title ? [`note.${title}`] : [])];
+    // Locate visible records in the same coordinate system as group virtualization.
+    // A jump down the page must not synchronously measure every preceding record.
+    const view = state.view, entries = new Map<IdeaFile, LayoutEntry>(), visible = new Set<IdeaFile>();
+    const progressive = view.data.data.length >= 80;
+    let y = 0;
+    for (const [index, group] of view.data.groupedData.entries()) {
+      const layout = view.groups[index], childStart = layout.childStart ?? 0;
+      y += childStart;
+      if (!view.isGroupCollapsed(group)) for (const entry of group.entries) {
+        const end = y + (state.heights.get(entry.file)?.height ?? 32);
+        if (end >= top && y <= bottom) visible.add(entry.file);
+        entries.set(entry.file, entry); y = end;
+      }
+      y += (layout.selfHeight ?? childStart) - childStart + gap;
+    }
+    let remaining = state.backgroundBatch ? 12 : 0, deferred = false;
+    for (const entry of entries.values()) {
+      const editorKey = active && editing?.file === entry.file ? `|editing:${active.textContent}:${active.className}:${active.style.cssText}` : '';
+      const entryKey = `${key}|${valueKey(entry, properties)}${editorKey}`;
+      const cached = state.heights.get(entry.file);
+      if (cached?.key === entryKey) continue;
+      if (progressive && !visible.has(entry.file) && entry !== editing) {
+        if (!remaining) {deferred = true; continue;}
+        remaining--;
+      }
       const row = this.createMeasurement(state, entry, widths);
       pending.push({entry, key: entryKey, row}); fragment.append(row);
+    }
+    if (deferred && !state.backgroundFrame) {
+      state.backgroundFrame = state.host.ownerDocument.defaultView!.requestAnimationFrame(() => {
+        state.backgroundFrame = 0; state.backgroundBatch = true;
+        try {this.update(state);} finally {state.backgroundBatch = false;}
+      });
     }
     if (!pending.length) return;
     state.view.containerEl.append(fragment);
@@ -552,7 +596,8 @@ export class IdeaRowHeights {
       }
     }
     state.widths = widths; state.width = width;
-    const wrap = tableProfile(v)?.wrap === true;
+    const profile = tableProfile(v);
+    const wrap = properties.some(property => columnWraps(profile, property));
     const rowHeight = v.getRowBaseHeight() * v.getRowHeightMult();
     v.containerEl.classList.toggle('mod-multiline', wrap || v.getRowHeightMult() > 1);
     const focused = v.containerEl.contains(state.host.ownerDocument.activeElement) ? state.host.ownerDocument.activeElement as HTMLElement : null;
@@ -565,19 +610,14 @@ export class IdeaRowHeights {
       state.frozenWidth += widths[state.frozen++];
     }
     v.scrollEl.classList.toggle('bui-notion-frozen', state.frozen > 0);
-    // Native editors must stay mounted during horizontal and vertical scroll.
-    // Extend overscan around the actual focused control, as the native table does.
-    if (focused && focused !== v.containerEl) {
-      const containerBounds = v.containerEl.getBoundingClientRect(), focusBounds = focused.getBoundingClientRect();
-      const scale = containerBounds.width / v.containerEl.offsetWidth || 1;
-      viewRect.left = Math.min(viewRect.left, (focusBounds.left - containerBounds.left) / scale);
-      viewRect.right = Math.max(viewRect.right, (focusBounds.right - containerBounds.left) / scale);
-      viewRect.top = Math.min(viewRect.top, (focusBounds.top - containerBounds.top) / scale);
-      viewRect.bottom = Math.max(viewRect.bottom, (focusBounds.bottom - containerBounds.top) / scale);
-    }
+    // Keep an offscreen editor mounted independently of the visible range.
+    // Otherwise scrolling away from a focused result progressively mounts the entire table.
+    const focusedRow = focused && v.rows.find((row: LayoutRow) => row.el.contains(focused));
+    const focusedColumn = focusedRow ? focusedRow.cells.findIndex(cell => cell.el.contains(focused)) : -1;
+    const focusLeft = focusedColumn < 0 ? 0 : widths.slice(0, focusedColumn).reduce((sum, w) => sum + w, 0);
     const horizontalStart = direction ? viewRect.left : width - viewRect.right;
     const horizontalEnd = direction ? viewRect.right : width - viewRect.left;
-    const overscan = Math.max(60, v.getRowBaseHeight() * 3);
+    const overscan = Math.max(60, v.getRowBaseHeight() * 3, Math.min(220, (viewRect.bottom - viewRect.top) / 4));
     const top = viewRect.top - overscan, bottom = viewRect.bottom + overscan;
     v.lastViewport = {...viewRect};
     const active = v.activeCell as Index | null;
@@ -592,7 +632,7 @@ export class IdeaRowHeights {
     state.groups = [];
     const widthKey = `${widths.join(',')}|${state.signature}|${state.epoch}`;
     const preview = state.resizing && state.heights.size > 0;
-    if (wrap && !preview) this.measureEntries(state, data.groupedData.flatMap((group: GroupData) => group.entries), widths, widthKey);
+    if (wrap && !preview) this.measureEntries(state, widths, widthKey, top, bottom, gap);
     for (let groupIndex = 0; groupIndex < v.groups.length; groupIndex++) {
       const group = v.groups[groupIndex], groupData = data.groupedData[groupIndex];
       const collapsed = !!v.isGroupCollapsed(groupData);
@@ -619,13 +659,22 @@ export class IdeaRowHeights {
         const [start, end] = visibleRowRange(offsets, top - layout.bodyTop, bottom - layout.bodyTop);
         const indexes = new Set<number>();
         for (let index = start; index < end; index++) indexes.add(index);
+        if (focusedRow?.entry) {
+          const file = focusedRow.entry.file;
+          const index = groupData.entries.findIndex(entry => entry.file === file);
+          if (index >= 0) indexes.add(index);
+        }
         if (v.activeCell?.groupIdx === groupIndex) indexes.add(v.activeCell.row);
         for (const index of [...indexes].sort((a, b) => a - b)) {
           const entry = groupData.entries[index];
           const oldIndex = previous.findIndex(row => row.entry?.file === entry.file);
           const row = oldIndex >= 0 ? previous.splice(oldIndex, 1)[0] : pool.pop() ?? state.createRow(v);
           if (!preview || row.entry !== entry || row.cells.length !== properties.length) row.render(entry, properties);
-          virtualStrip(row, widths, horizontalStart, horizontalEnd, state.frozen, scroll);
+          const keepEditor = row === focusedRow && focusedColumn >= 0;
+          virtualStrip(row, widths, keepEditor ? Math.min(horizontalStart, focusLeft) : horizontalStart,
+            keepEditor ? Math.max(horizontalEnd, focusLeft + widths[focusedColumn]) : horizontalEnd, state.frozen);
+          if (profile?.columnWrap) for (const cell of row.cells)
+            applyColumnWrap(cell.el, profile, cell.prop ?? cell.el.dataset.property ?? '');
           styles(row.el, {top: `${offsets[index]}px`, width: `${width}px`, '--bases-table-row-height': `${heights[index]}px`});
           nodes.push(row.el); nextRows.push(row);
         }
@@ -649,19 +698,19 @@ export class IdeaRowHeights {
       const summary = group.summaryRow;
       if (state.frozen && cellStrip(summary) && summary.el.parentElement) {
         styles(summary.el, {width: `${width}px`});
-        virtualStrip(summary, widths, horizontalStart, horizontalEnd, state.frozen, scroll);
+        virtualStrip(summary, widths, horizontalStart, horizontalEnd, state.frozen);
       } else group.virtualize(width, widths, horizontalStart, horizontalEnd);
       height += selfHeight + bodyHeight + (groupIndex < v.groups.length - 1 ? gap : 0);
     }
     for (const row of previous) row.el.remove();
     v.rows = nextRows; v.unusedRows = previous.concat(pool).slice(0, 10);
     for (const file of state.heights.keys()) if (!currentFiles.has(file)) state.heights.delete(file);
-    virtualStrip(v.header, widths, horizontalStart, horizontalEnd, state.frozen, scroll);
+    virtualStrip(v.header, widths, horizontalStart, horizontalEnd, state.frozen);
     styles(v.theadEl, {width: `${width}px`});
     const rootChildren = [v.theadEl, v.containerEl];
     if (v.footerSummary.shouldDisplay() && v.footerSummary.el) {
       rootChildren.push(v.footerSummary.el); styles(v.footerSummary.el, {width: `${width}px`});
-      virtualStrip(v.footerSummary, widths, horizontalStart, horizontalEnd, state.frozen, scroll);
+      virtualStrip(v.footerSummary, widths, horizontalStart, horizontalEnd, state.frozen);
     }
     // Keep the action row mounted through virtual updates. Removing it until
     // afterRender briefly shortens an embedded table; at the document's end,
@@ -747,6 +796,7 @@ export class IdeaRowHeights {
     const nativeView = state.view;
     this.states.delete(view); state.observer.disconnect(); state.resize.disconnect();
     if (state.frame) state.host.ownerDocument.defaultView!.cancelAnimationFrame(state.frame);
+    if (state.backgroundFrame) state.host.ownerDocument.defaultView!.cancelAnimationFrame(state.backgroundFrame);
     nativeView.containerEl.removeEventListener('input', state.onInput, true);
     nativeView.containerEl.removeEventListener('keydown', state.onKey, true);
     for (const type of ['pointerdown', 'dragstart']) nativeView.theadEl.removeEventListener(type, state.onResizeStart, true);

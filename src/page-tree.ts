@@ -62,11 +62,42 @@ function extension(entry: TreeEntry) {return (entry.extension ?? entry.name.spli
 function stem(entry: TreeEntry) {return entry.name.slice(0, -(extension(entry).length + 1));}
 const compare = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
 
-export function buildPageTree(root: TreeEntry, settings: PageTreeSettings): PageNode[] {
-  function visit(folder: TreeEntry, excluded?: TreeEntry): PageNode[] {
+export const sourceId = /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
+const trailingId = /[ -](?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
+export function importedPageLabel(name: string, front?: Record<string,unknown>, heading?: string) {
+  const imported = typeof front?.nf_source_id === 'string';
+  if (!sourceId.test(name) && !(imported && trailingId.test(name))) return;
+  const aliases: unknown = front?.aliases;
+  const candidates: unknown[] = [front?.title, ...(Array.isArray(aliases) ? aliases as unknown[] : [aliases]), heading];
+  for (const text of candidates) if (typeof text === 'string' && text.trim() && !sourceId.test(text.trim())) {
+    return text.trim().replace(trailingId, '');
+  }
+  if (imported) return sourceId.test(name) ? '未命名页面' : name.replace(trailingId, '');
+}
+export interface TreeLabels {
+  page(path: string): string | undefined;
+  sources(root: string): ReadonlyMap<string, string> | undefined;
+}
+export function pageOrderGroup(node: PageNode): number {
+  if (node.kind === 'database' || (node.folderPath && node.title === 'Database')) return 0;
+  return node.folderPath && node.title === 'Pages' ? 1 : 2;
+}
+export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, labels?: TreeLabels): PageNode[] {
+  function visit(folder: TreeEntry, excluded?: TreeEntry, project?: TreeEntry): PageNode[] {
+    if (folder.children?.some(x => x.name === 'schema.json') && folder.children.some(x => x.name === 'manifest.json') && folder.children.some(x => x.name === 'index.json')) project = folder;
+    const records = project?.children?.find(x => x.name === 'Records' && x.children);
+    const inRecords = folder === records;
+    const bases = inRecords ? project?.children?.find(x => x.name === 'Bases')?.children : undefined;
+    const databaseName = (id: string) => project && labels?.sources(project.path)?.get(id) || '未命名数据库';
+    const pageName = (entry: TreeEntry) => {
+      const name = stem(entry);
+      if (!sourceId.test(name) && !(project && trailingId.test(name))) return name;
+      return labels?.page(entry.path) || (sourceId.test(name) ? '未命名页面' : name.replace(trailingId, ''));
+    };
     const children = (folder.children ?? []).filter(entry => entry !== excluded && !entry.name.startsWith('.') && !hiddenPagePath(entry.path, settings));
     const notes = new Map(children.filter(entry => !entry.children && extension(entry) === 'md')
       .map(entry => [stem(entry), entry]));
+    const databases = new Map(children.filter(entry => !entry.children && extension(entry) === 'base').map(entry => [stem(entry), entry]));
     const consumed = new Set<TreeEntry>();
     const nodes: PageNode[] = [];
     for (const entry of children) {
@@ -75,28 +106,45 @@ export function buildPageTree(root: TreeEntry, settings: PageTreeSettings): Page
       const inside = entry.children.find(child => !child.children && !hiddenPagePath(child.path, settings) && extension(child) === 'md' && stem(child) === entry.name);
       const page = sibling ?? inside;
       if (sibling) consumed.add(sibling);
-      const descendants = visit(entry, page === inside ? inside : undefined);
+      const importedDb = inRecords && sourceId.test(entry.name);
+      const base = importedDb ? bases?.find(x => x.name === entry.name + '.base' && !hiddenPagePath(x.path, settings)) :
+        !page ? databases.get(entry.name) : undefined;
+      if (base) consumed.add(base);
+      const descendants = visit(entry, page === inside ? inside : undefined, project);
+      if (importedDb || base) {
+        const title = importedDb ? databaseName(entry.name) : entry.name;
+        nodes.push({id:entry.path, parent:folder.path, title, folderPath:entry.path, filePath:base?.path, kind:'database', children:descendants});
+        continue;
+      }
       // No empty configuration-only branches. Actual empty folders remain
       // available for creating a page; optional attachments can reveal media.
       if (!page && !descendants.length && entry.children.length) continue;
-      nodes.push({id: entry.path, parent: folder.path, title: entry.name, folderPath: entry.path,
+      const dbSection = project === folder && (entry === records || (!records && entry.name === 'Bases'));
+      nodes.push({id: entry.path, parent: folder.path, title: dbSection ? 'Database' : page ? pageName(page) : entry.name, folderPath: entry.path,
         filePath: page?.path, kind: page ? 'page' : 'folder', children: descendants});
+    }
+    // An empty imported database has a .base but no records directory yet.
+    for (const base of bases ?? []) {
+      if (base.children || extension(base) !== 'base' || !sourceId.test(stem(base)) ||
+          hiddenPagePath(base.path, settings) || folder.children?.some(x => x.children && x.name === stem(base))) continue;
+      nodes.push({id:base.path, parent:folder.path, title:databaseName(stem(base)), filePath:base.path, kind:'database', children:[]});
     }
     for (const entry of children) {
       if (entry.children || consumed.has(entry)) continue;
       const ext = extension(entry);
-      // Bases are view configuration, not extra pages. They remain accessible
-      // through native files, links, embeds and the explicit file picker.
-      if (ext === 'base') continue;
-      const kind = ext === 'md' ? 'page' : 'attachment';
+      // The import stores alternate views separately and each canonical base is
+      // already linked from its collection in Records.
+      const importedBase = ext === 'base' && project && folder.path === project.path + '/Bases' && sourceId.test(stem(entry));
+      if (ext === 'base' && project && folder.path === project.path + '/Views' || importedBase && records) continue;
+      const kind = ext === 'md' ? 'page' : ext === 'base' ? 'database' : 'attachment';
       if (kind === 'attachment' && !settings.showAttachments) continue;
-      nodes.push({id: entry.path, parent: folder.path, title: kind === 'attachment' ? entry.name : stem(entry),
+      nodes.push({id: entry.path, parent: folder.path, title: importedBase ? databaseName(stem(entry)) : kind === 'attachment' ? entry.name : kind === 'database' ? stem(entry) : pageName(entry),
         filePath: entry.path, kind, children: []});
     }
     const saved = settings.sort === 'manual' ? settings.order[folder.path] ?? [] : [];
     const ranks = new Map(saved.map((id, index) => [id, index]));
     const rank = (node: PageNode) => ranks.get(node.id) ?? (node.filePath ? ranks.get(node.filePath) : undefined) ?? Infinity;
-    return nodes.sort((a, b) => (rank(a) - rank(b) || compare.compare(a.title, b.title) || a.id.localeCompare(b.id)));
+    return nodes.sort((a, b) => (pageOrderGroup(a) - pageOrderGroup(b) || rank(a) - rank(b) || compare.compare(a.title, b.title) || a.id.localeCompare(b.id)));
   }
   return visit(root);
 }

@@ -6,13 +6,13 @@ import {guardTouchScrollClicks, positionAnchoredPopover, preferPopoverInputFocus
 import {readIdeaTagValues as valuesOf, supportsIdeaTagCell} from './idea-tag-support';
 import {TagDragMotion} from './tag-drag-motion';
 import {inheritTagTypography} from './tag-typography';
-import {tableProfile} from './table-profile';
+import {tableTags} from './table-profile';
 export type {IdeaTagOrderStore} from './idea-tag-order';
 
 // Bases has no public cell-editor extension point. If this guarded adapter no
 // longer recognises the native renderer, leave that cell's native editor alone.
 import {EditableIdeaView, IdeaView, IdeaEntry, IdeaFile, IdeaCell, isEditableIdeaView,
-  isHtmlElement, isIdeaView, isIdeaEntry, isIdeaCell, isIdeaIndex, isIterable, object} from './idea-native';
+  isHtmlElement, isNativeTableView, isIdeaEntry, isIdeaCell, isIdeaIndex, isIterable, object} from './idea-native';
 type ReadableEntry = IdeaEntry & {getRawProperty(property: string): unknown};
 type TagCell = IdeaCell & {renderer: {entry: ReadableEntry; propertyEditor?: unknown; val?: unknown}};
 function readableEntry(value: unknown): value is ReadableEntry {
@@ -107,7 +107,7 @@ export class IdeaTagEditors {
   }
 
   colors(view: unknown): Record<string, Record<string, string>> {
-    return Object.fromEntries(Object.keys(tableProfile(view)?.tags ?? {}).map(property =>
+    return Object.fromEntries(Object.keys(tableTags(view) ?? {}).map(property =>
       [property, this.optionColors(view, property)]));
   }
 
@@ -122,9 +122,10 @@ export class IdeaTagEditors {
     const key = ideaTagOrderKey(view, property), order = this.readOrder(key), options = this.readOptions(key);
     const declared = this.declaredOptions(view, property);
     const values = new Set(declared.values);
+    const mode = tableTags(view)?.[property];
     for (const entry of this.entries(view)) {
       if (typeof entry?.getRawProperty !== 'function') continue;
-      try {for (const value of valuesOf(entry.getRawProperty(property), tableProfile(view)?.tags[property]) ?? []) values.add(value);} catch { /* Skip unsupported entries. */ }
+      try {for (const value of valuesOf(entry.getRawProperty(property), mode) ?? []) values.add(value);} catch { /* Skip unsupported entries. */ }
     }
     for (const value of [...options.added, ...selected]) values.add(value);
     return {...options, colors: {...declared.colors, ...options.colors}, order, values: applyTagOrder([...values], order).filter(value => !options.hidden.includes(value))};
@@ -132,10 +133,10 @@ export class IdeaTagEditors {
 
   /** Called by the header adapter; returns false for non-classification columns. */
   manage(view: unknown, rawProperty: string, anchor: HTMLElement, keyboard = false): boolean {
-    if (!isIdeaView(view)) return false;
+    if (!isNativeTableView(view)) return false;
     const property = rawProperty.replace(/^note\./, '');
     const key = ideaTagOrderKey(view, property);
-    if (!rawProperty.startsWith('note.') || !tableProfile(view)?.tags[property] || !key || !this.orderStore?.writeOptions) return false;
+    if (!rawProperty.startsWith('note.') || !tableTags(view)?.[property] || !key || !this.orderStore?.writeOptions) return false;
     this.close();
     return this.manager.open({view, property, anchor, keyboard, read: () => this.catalog(view, property),
       save: async (options: IdeaTagOptions) => {
@@ -151,7 +152,7 @@ export class IdeaTagEditors {
     const container = view.containerEl;
     const candidate = view.queryController?.viewContainerEl;
     const host = isHtmlElement(candidate) && candidate.contains(container) ? candidate : container.parentElement;
-    if (!host || !container || view?.type !== 'table' || !tableProfile(view) ||
+    if (!host || !container || view?.type !== 'table' || !tableTags(view) ||
         typeof view.getCellFromDom !== 'function' || typeof view.updateProperty !== 'function' ||
         !container.isConnected || view._loaded === false) {
       const old = this.bindings.get(view);
@@ -212,12 +213,12 @@ export class IdeaTagEditors {
     const anchor = el?.closest<HTMLElement>('.bases-td[data-property]');
     if (!anchor || !view.containerEl.contains(anchor) || !binding.host.contains(anchor)) return null;
     const property = anchor.dataset.property?.replace(/^note\./, '') as Property;
-    if (!anchor.dataset.property?.startsWith('note.') || !tableProfile(view)?.tags[property]) return null;
+    if (!anchor.dataset.property?.startsWith('note.')) return null;
+    const mode = tableTags(view)?.[property];
+    if (!mode) return null;
     const cell = view.getCellFromDom(anchor);
     if (!tagCell(cell)) return null;
     const entry = cell.renderer.entry;
-    const mode = tableProfile(view)?.tags[property];
-    if (!mode) return null;
     const result: Target = {binding, cell, anchor, entry, property, mode};
     return this.editable(result) ? result : null;
   }
@@ -234,7 +235,7 @@ export class IdeaTagEditors {
 
   private editable(target: Target): boolean {
     const {binding, anchor, cell, entry, property} = target, {view} = binding;
-    if (tableProfile(view)?.tags[property] !== target.mode || !supportsIdeaTagCell(view, cell, property, anchor) ||
+    if (tableTags(view)?.[property] !== target.mode || !supportsIdeaTagCell(view, cell, property, anchor) ||
         !anchor.isConnected || !binding.host.contains(anchor) || !view.containerEl.contains(anchor) ||
         cell.renderer.entry?.file?.path !== entry.file.path ||
         anchor.dataset.property !== `note.${property}`) return false;
@@ -295,9 +296,9 @@ export class IdeaTagEditors {
     popup.append(selectedEl, input, optionsEl, statusEl);
     const orderKey = ideaTagOrderKey(view, property);
     const edit: Editor = {...target, file: entry.file, query: view.config?.query, popup, selectedEl, input,
-      optionsEl, statusEl, values: valuesOf(entry.getRawProperty(property), tableProfile(view)?.tags[property])!,
-      displayedValues: valuesOf(entry.getRawProperty(property), tableProfile(view)?.tags[property])!, saving: false, closeOnSync: false, lastAttemptFailed: false,
-      observedValues: valuesOf(entry.getRawProperty(property), tableProfile(view)?.tags[property])!, awaitingValues: [], choices: [], active: 0,
+      optionsEl, statusEl, values: valuesOf(entry.getRawProperty(property), target.mode)!,
+      displayedValues: valuesOf(entry.getRawProperty(property), target.mode)!, saving: false, closeOnSync: false, lastAttemptFailed: false,
+      observedValues: valuesOf(entry.getRawProperty(property), target.mode)!, awaitingValues: [], choices: [], active: 0,
       orderKey, order: this.readOrder(orderKey), ignoreClick: false,
       composing: false, imeEnded: false, busy: false, autoInputFocus, removeListeners: []};
     this.editor = edit;
@@ -875,7 +876,7 @@ export class IdeaTagEditors {
   prune() {
     this.manager.prune();
     for (const binding of this.bindings.values()) {
-      if (!binding.host.isConnected || binding.view._loaded === false || !tableProfile(binding.view)) this.detach(binding);
+      if (!binding.host.isConnected || binding.view._loaded === false || !tableTags(binding.view)) this.detach(binding);
       else this.refreshCellMarkers(binding);
     }
     if (this.editor && !this.currentEntry(this.editor)) this.close();

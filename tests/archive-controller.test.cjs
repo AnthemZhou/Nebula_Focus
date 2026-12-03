@@ -140,7 +140,11 @@ test('real plugin startup registers external archives only for desktop filesyste
           if(name==='obsidian')return f.api;
           if(name==='./archive-controller')return f.mod.exports;
           if(name==='./notion-export')return {registerNotionExport(){}};
+          if(name==='./notion-rule-table')return {registerRuleTable(){}};
+          if(name==='./note-text-color')return {registerTextColor(){}};
           if(name==='./notion-rule-view')return {registerNotionRules(){}};
+          if(name==='./property-visibility')return {PropertyVisibility:class {installMenu(){return ()=>{};}}};
+          if(name==='./record-relation-watch')return {RecordRelationWatch:class {register(){}}};
           if(name==='./page-sidebar')return {PageSidebar:class {
             onload(){this.indexedSettings={ribbon:!!this.ribbon,archives:!!this.archives,rightWorkspace:!!this.rightWorkspace};}
           }};

@@ -29,3 +29,21 @@ test('Date values preserve the instant without mutation; invalid dates, prose an
     '2025-01-01T00:60:00Z', '2025-01-01T00:00:00+08:60', new Date(NaN), 0, null]) assert.equal(recordDate(value), null);
   assert.ok(recordDate('2024-02-29T00:00:00Z'));
 });
+
+test('operation logs retain day-only precision, local hours and an unambiguous offset when edited', () => {
+  const out = buildSync({entryPoints: ['src/notion-datetime-cell.ts'], external:['obsidian'], bundle:true, platform:'node', format:'cjs',write:false});
+  const m = {exports:{}};
+  new Function('require','module','exports',out.outputFiles[0].text)(() => ({}),m,m.exports);
+  const {calendarValue,calendarParts} = m.exports;
+  assert.deepEqual(calendarParts('2026-12-01'), {day:'2026-12-01',time:''});
+  assert.equal(calendarValue('2026-12-01',''),'2026-12-01');
+  assert.equal(calendarValue('','17:30'),null);
+  for (const time of ['00:00','09:05','17:30','17:30:04']) {
+    const expected = new Date('2026-12-01T' + time).getTime();
+    const value = calendarValue('2026-12-01',time);
+    assert.equal(Date.parse(value),expected);
+    assert.deepEqual(calendarParts(value), {day:'2026-12-01',time});
+  }
+  assert.throws(() => calendarValue('2026-02-31','10:00'));
+  assert.equal(calendarParts('未知'),undefined);
+});

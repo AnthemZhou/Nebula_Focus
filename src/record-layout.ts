@@ -9,8 +9,10 @@ export type RecordTab = {
   titleProperty: string; columns: string[]; labels?: Record<string, string>; numberProperties?: string[];
   tagProperties?: string[]; attachmentProperties?: string[]; filters?: RecordFilter[]; sort?: {property: string; direction: 'asc' | 'desc'}[];
 };
-export type RecordLayout = {metrics: RecordMetric[]; tabs: RecordTab[]};
-export type RecordLayoutConfig = {version: 1; profiles: Record<string, RecordLayout>};
+export type VisibilityMode = 'shown' | 'folded' | 'hidden';
+export type VisibilityMap = Record<string, VisibilityMode>;
+export type RecordLayout = {metrics: RecordMetric[]; tabs: RecordTab[]; propertyVisibility?: VisibilityMap};
+export type RecordLayoutConfig = {version: 1; profiles: Record<string, RecordLayout>; propertyVisibility?: Record<string, VisibilityMap>};
 export type RecordLayoutRow = {file: TFile; values: Record<string, unknown>};
 export type RecordLayoutValue = {value: unknown; unavailable: boolean; snapshot: boolean};
 export const RECORD_LAYOUT_FILE = 'nebula-record-layouts.json';
@@ -23,14 +25,20 @@ function keys(value: Record<string, unknown>, allowed: string[]): boolean {retur
 function optional(value: Record<string, unknown>, key: string, check: (item: unknown) => boolean): boolean {return !Object.hasOwn(value, key) || check(value[key]);}
 function primitive(value: unknown): boolean {return value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));}
 
+export function validVisibility(value: unknown): value is VisibilityMap {
+  return object(value) && Object.keys(value).length <= 512 && Object.entries(value).every(([key, mode]) =>
+    name(key) && (mode === 'shown' || mode === 'folded' || mode === 'hidden'));
+}
+
 /** Config contains only declarative fields; unknown keys and executable expressions are rejected. */
 export function parseRecordLayouts(raw: string): RecordLayoutConfig | null {
   if (raw.length > MAX_CONFIG_LENGTH) return null;
   let value: unknown;
   try {value = JSON.parse(raw);} catch {return null;}
-  if (!object(value) || !keys(value, ['version', 'profiles']) || value.version !== 1 || !object(value.profiles) || Object.keys(value.profiles).length > 64) return null;
+  if (!object(value) || !keys(value, ['version', 'profiles', 'propertyVisibility']) || value.version !== 1 || !object(value.profiles) || Object.keys(value.profiles).length > 64) return null;
+  if (!optional(value, 'propertyVisibility', item => object(item) && Object.entries(item).every(([key, map]) => name(key) && validVisibility(map)))) return null;
   for (const [collection, profile] of Object.entries(value.profiles)) {
-    if (!name(collection) || ['__proto__', 'constructor', 'prototype'].includes(collection) || !object(profile) || !keys(profile, ['metrics', 'tabs']) ||
+    if (!name(collection) || ['__proto__', 'constructor', 'prototype'].includes(collection) || !object(profile) || !keys(profile, ['metrics', 'tabs', 'propertyVisibility']) || !optional(profile, 'propertyVisibility', validVisibility) ||
       !Array.isArray(profile.metrics) || profile.metrics.length > 20 || !Array.isArray(profile.tabs) || profile.tabs.length > 20) return null;
     for (const metric of profile.metrics) {
       if (!object(metric) || !keys(metric, ['property', 'label', 'format', 'currency']) || !name(metric.property) ||
@@ -60,7 +68,9 @@ export function parseRecordLayouts(raw: string): RecordLayoutConfig | null {
 /** Nearest matching ancestor wins. Malformed local configuration is never silently bypassed. */
 export async function loadRecordLayout(app: App, file: TFile, collection: string | null): Promise<{profile: RecordLayout | null; path?: string; error?: string}> {
   const frontmatter = app.metadataCache.getFileCache(file)?.frontmatter;
-  if (frontmatter && Object.hasOwn(frontmatter, 'nf_record_layout')) {
+  const inline: unknown = frontmatter?.nf_record_layout;
+  const onlyVisibility = object(inline) && Object.keys(inline).length === 1 && validVisibility(inline.propertyVisibility);
+  if (frontmatter && Object.hasOwn(frontmatter, 'nf_record_layout') && !onlyVisibility) {
     try {
       const wrapped = {version: 1, profiles: {page: frontmatter.nf_record_layout as unknown}};
       const profile = parseRecordLayouts(JSON.stringify(wrapped))?.profiles.page;

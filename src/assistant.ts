@@ -240,7 +240,7 @@ class AssistantModal extends Modal {
     this.messages.empty();
     const {bubbles} = this.controller.state;
     if (!bubbles.length) {
-      this.messages.createEl('p', {cls: 'bui-ai-welcome', text: '把截图和想记录的内容发在这里。\n例如：这笔打车费记到待报销，关联到 LUXURY MAPPING。'});
+      this.messages.createEl('p', {cls: 'bui-ai-welcome', text: '把截图和想记录的内容发在这里。\n例如：这笔打车费记到待报销，关联到 示例项目 A。'});
       this.messages.createEl('p', {cls: 'bui-ai-hint', text: '首次使用请填写 AI 设置。聊天暂存于本次插件运行期间，已写入的页面和附件会保留。'});
     }
     for (const bubble of bubbles) {

@@ -1,4 +1,9 @@
+import {registerTextColor} from './note-text-color';
+import {RULES_FILE} from './notion-rule-workspace';
+import {NativeFormulaCells} from './native-formula-cells';
 import {RecordService} from './record-api';
+import {RecordRelationWatch} from './record-relation-watch';
+import {registerRuleTable} from './notion-rule-table';
 import {registerNotionRules} from './notion-rule-view';
 import {registerNotionExport} from './notion-export';
 import {RecordingAssistant} from './assistant';
@@ -6,8 +11,9 @@ import type {AssistantConfig} from './assistant-engine';
 import {HoverHints} from './hover-hints';
 import {OverflowFades} from './overflow-fades';
 import {DesktopHeader} from './desktop-header';
+import {LiquidGlass} from './liquid-glass';
 import {NativeTitleSync} from './native-title-sync';
-import {Plugin, TFile, Notice, MarkdownView, Component, Menu, Modal, Platform, FileSystemAdapter, setIcon} from 'obsidian';
+import {Plugin, type TAbstractFile, TFile, Notice, MarkdownView, Component, Menu, Modal, Platform, FileSystemAdapter, setIcon} from 'obsidian';
 import {compactLink, firstImage, isDueProperty, isEmpty, overdue, propertyName} from './model';
 import {IdeaTables} from './idea-table';
 import {IdeaColumnWidths} from './idea-widths';
@@ -15,6 +21,8 @@ import {IdeaHeaders} from './idea-header';
 import {IdeaRowHeights} from './idea-row-heights';
 import {IdeaTagEditors} from './idea-tag-editor';
 import {PropertySuggestions} from './property-suggestions';
+import {PropertyVisibility} from './property-visibility';
+import {RECORD_LAYOUT_FILE} from './record-layout';
 import {IdeaTitleEditors} from './idea-title-editor';
 import {BaseCreationHistory} from './creation-history';
 import {TableRowActions} from './table-row-actions';
@@ -30,7 +38,7 @@ import {ArchiveController, type ArchivePreferences} from './archive-controller';
 import {migrateFinanceBases} from './finance-native-migration';
 import {AutoBaseSetup} from './auto-base-setup';
 import {noteSource} from './note-source';
-import {tableProfile, tableTitleProfiles} from './table-profile';
+import {applyColumnWrap, tableProfile, tableTags, tableTitleProfiles} from './table-profile';
 import {isTableRelationProperty, isTableTagProperty} from './semantic-property';
 import {NativeTableDetails} from './native-table-details';
 import {tableContentOptions} from './table-options';
@@ -52,6 +60,7 @@ const TABLE_IMAGE = '.workspace-leaf-content :is(td, th, .bases-table-cell) img'
 export default class NebulaFocus extends Plugin {
   adapters = new Map<PresentationView, Presentation>();
   private timer = 0;
+  private provisionTimer = 0;
   private navigationQueued = false;
   private observer?: MutationObserver;
   private active = true;
@@ -64,12 +73,18 @@ export default class NebulaFocus extends Plugin {
   private edgeObserver?: ResizeObserver;
   private overflowFades = new OverflowFades();
   private desktopHeader = new DesktopHeader();
+  private liquidGlass = new LiquidGlass();
   private factoryRestores: (() => void)[] = [];
   private tableImages = new Map<HTMLElement, Map<string, string | null>>();
   private imagePreview?: Modal;
   private ideaTables = new IdeaTables();
   private ideaWidths = new IdeaColumnWidths();
-  private ideaRows = new IdeaRowHeights(view => this.tableRender.refreshView(view));
+  private nativeFormulas = new NativeFormulaCells(this.app, () => {this.ideaRows.invalidate(); this.schedule();});
+  private ideaRows = new IdeaRowHeights(view => this.tableRender.refreshView(view), (row, view, file) => {
+    this.nativeFormulas.measure(row, file.path);
+    // Reserve the same menu width in the mobile height probe as in the live row.
+    row.firstElementChild?.classList.toggle('bui-row-actions-cell', this.creationHistory?.canRemove(view, file) ?? false);
+  });
   private ideaHeaders?: IdeaHeaders;
   private ideaTags = new IdeaTagEditors();
   private ideaTitles = new IdeaTitleEditors();
@@ -85,6 +100,7 @@ export default class NebulaFocus extends Plugin {
   private mobileDrawer?: MobileDrawerSurface;
   private hoverHints?: HoverHints;
   private nativeTitleSync?: NativeTitleSync;
+  private propertyVisibility = new PropertyVisibility(this.app, () => this.schedule());
   private propertySuggestions?: PropertySuggestions;
   private tableRender = new TableRenderSync((view, root) => this.paintTable(view, root), () => this.active && !this.disposed,
     view => this.prepareTable(view));
@@ -120,17 +136,22 @@ export default class NebulaFocus extends Plugin {
       if (record(saved) && !Array.isArray(saved)) this.uiSettings = saved;
     } catch {this.settingsAvailable = false;}
     if (this.disposed) return;
+    this.factoryRestores.push(this.propertyVisibility.installMenu());
+    registerRuleTable(this);
     this.active = this.uiSettings.appearanceMode !== 'native';
     this.mobileDrawer = this.addChild(new MobileDrawerSurface(this, this.active));
     this.hoverHints = this.addChild(new HoverHints(this, this.active));
-    this.nativeTitleSync = this.addChild(new NativeTitleSync(this, this.active));
     this.autoBases = new AutoBaseSetup(this.app, this.manifest.id, () => this.active && !this.disposed);
-    const migration = await migrateFinanceBases(this.app.vault, this.manifest.id);
-    if (migration.failed.length) new Notice('部分财务视图未转换，相关文件未被覆盖；请稍后重新载入插件重试。');
-    if (this.disposed) return;
+    this.app.workspace.onLayoutReady(() => {
+      void migrateFinanceBases(this.app.vault, this.manifest.id, () => !this.disposed).then(result => {
+        if (!this.disposed && result.failed.length) new Notice('部分财务视图未转换，可重新载入插件重试。');
+      }).catch((error: unknown) => {if (!this.disposed) console.error('财务视图迁移未完成', error);});
+    });
     this.installShortcutGuides();
     registerNotionExport(this);
     registerNotionRules(this);
+    new RecordRelationWatch(this.app, () => this.records()).register(this);
+    registerTextColor(this);
     this.addCommand({id: 'open-note-database', name: '打开当前笔记的数据视图',
       checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
@@ -160,8 +181,10 @@ export default class NebulaFocus extends Plugin {
     // Attach optional controllers before loading the sidebar/settings tab.
     this.pageSidebar = new PageSidebar(this, this.uiSettings.pageSidebar, settings => this.savePageSidebar(settings), this.active,
       {get: () => readFontChoice(this.uiSettings.fontFamily), set: value => this.saveFontChoice(value), mount: doc => this.trackFontDocument(doc)});
+    this.nativeTitleSync = this.addChild(new NativeTitleSync(this, this.active, file => this.pageSidebar?.databaseTitle(file)));
     this.recordingAssistant = this.addChild(new RecordingAssistant(this, this.records(), () => this.uiSettings.assistant, config => this.saveAssistantConfig(config)));
     this.pageSidebar.assistant = this.recordingAssistant;
+    this.pageSidebar.onCatalogChange = () => this.nativeTitleSync?.queueRefresh();
     this.pageSidebar.rightWorkspace = this.rightWorkspace;
     this.pageSidebar.openReminders = () => this.reminders!.open();
     this.pageSidebar.reminders = this.reminders;
@@ -218,6 +241,7 @@ export default class NebulaFocus extends Plugin {
     }));
     this.registerEvent(this.app.workspace.on('window-close', (_workspace, win) => {
       this.fontAppearance.forget(win.document);
+      this.liquidGlass.forget(win.document);
       this.desktopHeader.forget(win.document); this.overflowFades.forget(win.document);
       win.document.body?.classList.remove('bui-enabled', 'bui-touch'); this.presentationDocs.delete(win.document);
     }));
@@ -234,13 +258,28 @@ export default class NebulaFocus extends Plugin {
       this.scheduleNavigation(); this.prepareNoteDatabase(file);
     }));
     this.registerEvent(this.app.metadataCache.on('changed', file => {
+      this.propertyVisibility.changed(file.path);
+      this.nativeFormulas.invalidate(file.path);
       this.imageCache.delete(file.path);
       for (const adapter of this.adapters.values()) adapter.invalidate();
       this.schedule();
       const activeFile = this.app.workspace.getActiveFile();
       if (activeFile) this.prepareNoteDatabase(activeFile);
     }));
-    this.registerEvent(this.app.vault.on('rename', () => {this.imageCache.clear(); this.schedule();}));
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      this.propertyVisibility.changed(oldPath);this.propertyVisibility.changed(file.path);
+      this.nativeFormulas.invalidate(oldPath); this.nativeFormulas.invalidate(file.path);
+      this.imageCache.clear(); this.schedule();
+    }));
+    this.registerEvent(this.app.vault.on('delete', file => {this.propertyVisibility.changed(file.path);this.nativeFormulas.invalidate(file.path); this.schedule();}));
+    const layoutChanged = (file: TAbstractFile) => {
+      if (file.name === RECORD_LAYOUT_FILE || file.path.endsWith('.base')) this.propertyVisibility.changed(file.path);
+    };
+    this.registerEvent(this.app.vault.on('create', layoutChanged));
+    this.registerEvent(this.app.vault.on('modify', file => {
+      layoutChanged(file);
+      if (file.name === RULES_FILE) {this.nativeFormulas.invalidate(file.path); this.schedule();}
+    }));
     this.registerEvent(this.app.workspace.on('css-change', () => {this.ideaWidths.invalidate(); this.ideaRows.invalidate(); this.schedule();}));
     const fontsChanged = () => {this.ideaWidths.invalidate(); this.ideaRows.invalidate(); this.schedule();};
     document.fonts?.addEventListener('loadingdone', fontsChanged);
@@ -295,12 +334,17 @@ export default class NebulaFocus extends Plugin {
   }
 
   private prepareNoteDatabase(file: TFile | null) {
+    window.clearTimeout(this.provisionTimer);
     if (!file || !this.autoBases || !this.active || this.disposed) return;
-    void this.autoBases.ensure(file).then(() => {if (!this.disposed) this.schedule();}).catch((error: unknown) => {
-      // Opening a note must remain usable if a Base is malformed, read-only or
-      // still syncing. Explicit menu/command use presents the actionable error.
-      console.warn('[Nebula Focus] 数据视图自动配置未完成', error);
-    });
+    // Automatic provisioning can read notes and parse Bases. Let the selected
+    // page paint, and discard superseded requests during rapid navigation.
+    this.provisionTimer = window.setTimeout(() => {
+      this.provisionTimer = 0;
+      if (!this.active || this.disposed || !this.autoBases) return;
+      void this.autoBases.ensure(file).catch((error: unknown) => {
+        console.warn('[Nebula Focus] 数据视图自动配置未完成', error);
+      });
+    }, 100);
   }
 
   async openPageFromElement(file: TFile, source: HTMLElement, event: MouseEvent) {
@@ -403,6 +447,7 @@ export default class NebulaFocus extends Plugin {
   private syncAppearanceDocuments() {
     for (const doc of this.appearanceDocuments()) {
       doc.body?.classList.toggle('bui-enabled', this.active && !this.disposed);
+      this.liquidGlass.sync(doc, this.active && !this.disposed, Platform);
       doc.body?.classList.toggle('bui-touch', this.active && !this.disposed &&
         (!!nativeAppField(this.app, 'isMobile') || !!doc.defaultView?.matchMedia?.('(any-pointer: coarse)').matches));
       const font = this.active && !this.disposed ? readFontChoice(this.uiSettings.fontFamily) : 'default';
@@ -416,7 +461,7 @@ export default class NebulaFocus extends Plugin {
     if (!this.trackedFontDocs.has(doc) && doc.defaultView) {
       this.trackedFontDocs.add(doc);
       this.registerDomEvent(doc.defaultView, 'pagehide', () => {
-        this.fontAppearance.forget(doc); this.presentationDocs.delete(doc);
+        this.fontAppearance.forget(doc); this.liquidGlass.forget(doc); this.presentationDocs.delete(doc);
       });
     }
     this.syncAppearanceDocuments();
@@ -468,13 +513,14 @@ export default class NebulaFocus extends Plugin {
   private scheduleNavigation() {
     if (this.navigationQueued || this.disposed) return;
     this.navigationQueued = true;
-    // Finish mounting the destination in this turn, before its first frame.
-    // Ordinary input/scroll discovery retains the existing coalesced path.
+    // Only the destination note needs its title and property visibility before
+    // first paint. Reuse the pending workspace scan for the remaining decoration.
     Promise.resolve().then(() => {
       this.navigationQueued = false;
       if (this.disposed || !this.active) return;
-      window.clearTimeout(this.timer); this.timer = 0;
-      this.scan();
+      const note = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (note) this.decorateNote(note);
+      this.schedule();
     }).catch(error => {console.error('[Nebula Focus] 页面切换后的界面刷新失败', error);});
   }
 
@@ -589,14 +635,15 @@ export default class NebulaFocus extends Plugin {
       if (unknownArray(component._children)) for (const child of component._children) visit(child, depth + 1);
     };
     this.app.workspace.iterateAllLeaves(leaf => {
-      visit(leaf.view);
       const el = leaf.view.containerEl;
+      if (el.checkVisibility?.() === false) return;
+      visit(leaf.view);
       el.classList.toggle('bui-has-bases', !!el.querySelector('.bases-embed, .block-language-base'));
       if (leaf.view instanceof MarkdownView) this.decorateNote(leaf.view);
     });
     for (const [view, adapter] of this.adapters) {
       if (!view._loaded) { adapter.destroy(); this.adapters.delete(view); }
-      else if (adapter.host.isConnected) adapter.render();
+      else if (adapter.host.isConnected && adapter.host.checkVisibility?.() !== false) adapter.render();
     }
     for (const doc of this.appearanceDocuments()) this.ideaTables.refresh(doc);
     this.ideaTitles.prune();
@@ -604,7 +651,7 @@ export default class NebulaFocus extends Plugin {
     this.creationHistory?.prune();
     this.mobileActions?.prune();
     this.ideaWidths.prune();
-    this.ideaRows.prune();
+    this.ideaRows.prune(); this.nativeFormulas.prune();
     this.tableRender.prune();
     this.ideaHeaders?.prune();
     this.ideaTags.prune();
@@ -666,19 +713,24 @@ export default class NebulaFocus extends Plugin {
     try {allowCreate = !config || !callable(config.get) || config.get('nebulaAllowCreate') !== false;}
     catch {/* A partially initialized native view will be retried after render. */}
     root.dataset.buiAllowCreate = String(allowCreate);
+    const tags = tableTags(view, profile);
+    if (tags) {
+      root.dataset.buiTagProperties = JSON.stringify(Object.keys(tags).map(key => `note.${key}`));
+      root.dataset.buiTagColors = JSON.stringify(this.ideaTags.colors(view));
+    } else {
+      delete root.dataset.buiTagProperties;
+      delete root.dataset.buiTagColors;
+    }
     if (profile) {
       root.dataset.buiEnhancedTable = 'true';
-      root.dataset.buiTagProperties = JSON.stringify(Object.keys(profile.tags).map(key => `note.${key}`));
-      root.dataset.buiTagColors = JSON.stringify(this.ideaTags.colors(view));
       root.dataset.buiWrap = String(profile.wrap);
     } else {
       delete root.dataset.buiEnhancedTable;
-      delete root.dataset.buiTagProperties;
-      delete root.dataset.buiTagColors;
       delete root.dataset.buiWrap;
     }
     for (const cell of root.querySelectorAll<HTMLElement>('.bases-td')) {
       const property = cell.dataset.property ?? '';
+      applyColumnWrap(cell, profile, property);
       cell.classList.toggle('bui-title-column', titleColumns.has(property));
       const relation = isTableRelationProperty(profile, property, cell);
       cell.classList.toggle('bui-relation-column', relation);
@@ -691,6 +743,7 @@ export default class NebulaFocus extends Plugin {
     this.ideaHeaders?.attach(view);
     this.ideaTags.attach(view);
     this.tableDetails.refresh(view, root);
+    this.nativeFormulas.refresh(view, root);
     this.financeSummary.refresh(view, root);
     this.decorateTables(root);
     this.decorateIdeaAttachments(root);
@@ -734,20 +787,25 @@ export default class NebulaFocus extends Plugin {
 
   private decorateNote(view: MarkdownView) {
     const root = view.containerEl;
+    const frontmatter = view.file && this.app.metadataCache.getFileCache(view.file)?.frontmatter;
+    root.classList.toggle('bui-imported-note', typeof frontmatter?.nf_source_id === 'string');
     this.extendBasesToEdge(root);
     const h1 = root.querySelector<HTMLElement>('.markdown-preview-section h1');
     const inlineTitle = root.querySelector<HTMLElement>('.inline-title');
     root.querySelectorAll('.bui-duplicate-heading').forEach(el => el.classList.remove('bui-duplicate-heading'));
     if (h1 && inlineTitle && inlineTitle.offsetHeight > 0 &&
         h1.textContent?.trim() === inlineTitle.textContent?.trim()) h1.classList.add('bui-duplicate-heading');
-    const metadata = root.querySelector<HTMLElement>('.metadata-container');
-    if (metadata) {
+    this.propertyVisibility.prune();
+    for (const metadata of root.querySelectorAll<HTMLElement>('.metadata-container')) {
+      if (view.file && !metadata.closest('.internal-embed, .markdown-embed')) this.propertyVisibility.decorate(metadata,view.file);
+      const imported = !!metadata.querySelector('[data-property-key="nf_source_id"], [data-property-key="nf_source_collection"]');
       const reading = view.getMode() === 'preview';
       let count = 0;
       for (const row of metadata.querySelectorAll<HTMLElement>('.metadata-property[data-property-key]')) {
         const key = row.dataset.propertyKey ?? '';
-        row.classList.toggle('bui-cover-property', reading && /^(封面|cover|banner)$/i.test(key));
-        const auxiliary = reading && /^(notion_id|source_id)$/i.test(key);
+        const explicit=!!row.dataset.buiPropertyVisibility;
+        row.classList.toggle('bui-cover-property', !explicit && reading && /^(封面|cover|banner)$/i.test(key));
+        const auxiliary = !explicit && ((imported && (/^nf_/.test(key) || key === 'aliases')) || (reading && /^(notion_id|source_id)$/i.test(key)));
         row.classList.toggle('bui-low-priority', auxiliary);
         if (auxiliary) count++;
       }
@@ -764,7 +822,7 @@ export default class NebulaFocus extends Plugin {
       if (button) {
         button.hidden = !count;
         const expanded = metadata.classList.contains('bui-show-aux');
-        const text = expanded ? '收起辅助属性' : `显示辅助属性（${count}）`;
+        const text = imported ? (expanded ? '收起导入信息' : '查看导入信息') : (expanded ? '收起辅助属性' : `显示辅助属性（${count}）`);
         if (button.textContent !== text) button.textContent = text;
         button.setAttribute('aria-expanded', String(expanded));
       }
@@ -893,6 +951,7 @@ export default class NebulaFocus extends Plugin {
   }
 
   private clearPresentation() {
+    this.propertyVisibility.clear();
     this.recordingAssistant?.clearDocks();
     this.desktopHeader.clear();
     this.overflowFades.clear();
@@ -907,7 +966,7 @@ export default class NebulaFocus extends Plugin {
     this.ideaRows.clear();
     this.tableRender.clear();
     this.ideaHeaders?.clear();
-    this.tableDetails.clear();
+    this.tableDetails.clear(); this.nativeFormulas.clear();
     this.financeSummary.clear();
     for (const doc of this.appearanceDocuments()) {
       for (const root of doc.querySelectorAll<HTMLElement>('[data-bui-enhanced-table]')) {
@@ -917,6 +976,7 @@ export default class NebulaFocus extends Plugin {
         delete root.dataset.buiWrap;
       }
       for (const root of doc.querySelectorAll<HTMLElement>('[data-bui-allow-create]')) delete root.dataset.buiAllowCreate;
+      for (const cell of doc.querySelectorAll<HTMLElement>('[data-bui-cell-wrap]')) delete cell.dataset.buiCellWrap;
       for (const cell of doc.querySelectorAll('.bui-title-column, .bui-tag-column, .bui-relation-column, .bui-attachment-column'))
         cell.classList.remove('bui-title-column', 'bui-tag-column', 'bui-relation-column', 'bui-attachment-column');
     }
@@ -935,8 +995,8 @@ export default class NebulaFocus extends Plugin {
     for (const [metadata, button] of this.metaButtons) {button.remove(); metadata.classList.remove('bui-show-aux');}
     this.metaButtons.clear();
     for (const doc of this.appearanceDocuments())
-      doc.querySelectorAll('.bui-duplicate-heading,.bui-overdue,.bui-has-bases,.bui-has-ideas,.bui-low-priority,.bui-cover-property').forEach(el =>
-        el.classList.remove('bui-duplicate-heading','bui-overdue','bui-has-bases','bui-has-ideas','bui-low-priority','bui-cover-property'));
+      doc.querySelectorAll('.bui-duplicate-heading,.bui-overdue,.bui-has-bases,.bui-has-ideas,.bui-low-priority,.bui-cover-property,.bui-imported-note').forEach(el =>
+        el.classList.remove('bui-duplicate-heading','bui-overdue','bui-has-bases','bui-has-ideas','bui-low-priority','bui-cover-property','bui-imported-note'));
     for (const el of this.edgeEmbeds) {
       el.classList.remove('bui-edge-to-pane');
       el.style.removeProperty('--bui-right-bleed');
@@ -957,6 +1017,7 @@ export default class NebulaFocus extends Plugin {
     this.syncAppearanceDocuments();
     this.observer?.disconnect();
     window.clearTimeout(this.timer);
+    window.clearTimeout(this.provisionTimer);
     for (const restore of this.factoryRestores) restore();
     this.clearPresentation();
     for (const doc of this.appearanceDocuments()) doc.body?.classList.remove('bui-enabled', 'bui-touch');

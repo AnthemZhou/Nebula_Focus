@@ -22,7 +22,15 @@ export class OverflowFades {
           // A border, scrollbar rounding or the board's final gap can add a
           // few pixels of overflow without hiding meaningful content.
           const significant = width > 0 && remaining > 24;
-          const start = significant && left > 8, end = significant && remaining - left > 8;
+          const pinned = el.classList.contains('bui-notion-frozen');
+          // A viewport mask also paints over sticky descendants. Protect the
+          // leading column at both edges, including in very narrow splits.
+          const first = significant ? el.querySelector<HTMLElement>('.bases-thead .bases-td, .bui-live-rule-table thead th') : null;
+          const firstWidth = first && (!first.style.insetInlineStart || first.style.insetInlineStart === '0px')
+            ? first.offsetWidth : 0;
+          const leadingWidth = Math.max(0, firstWidth - (pinned ? 0 : left));
+          const start = significant && !pinned && !leadingWidth && left > 8;
+          const end = significant && width - leadingWidth >= 28 && remaining - left > 8;
           el.classList.toggle('bui-overflow-left', rtl ? end : start);
           el.classList.toggle('bui-overflow-right', rtl ? start : end);
         };

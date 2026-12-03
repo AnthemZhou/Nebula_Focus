@@ -160,3 +160,25 @@ test('older runtime or fixtures without the exported input-suggest class safely 
     const policy=new mod.exports.PropertySuggestions({});policy.refresh(dom.window.document);policy.clear();
   }finally{dom.window.close();}
 });
+
+test('imported link suggestions retain their targets and only duplicate titles show a readable source', async () => {
+  const f=fixture();
+  try {
+    const id='00000000-0000-4000-a000-000000000011';
+    const paths=['Demo A','Demo B','Demo C'].map(root=>root+'/Records/'+id+'/'+id);
+    const {suggest}=f.make('关联项目',{base:true,list:true});
+    for(const [index,path] of paths.entries()) {
+      const option=f.doc.createElement('div');option.className='suggestion-item mod-complex';
+      option.innerHTML='<div class="suggestion-title"></div><div class="suggestion-note"></div>';
+      option.firstChild.textContent=index===2?'Solo':'Same';
+      option.lastChild.textContent=path;
+      suggest.suggestEl.append(option);
+    }
+    const values=paths.map(path=>({type:'text',text:'[['+path+']]'}));
+    f.policy.refresh(f.doc);suggest.showSuggestions(values);
+    const notes=[...suggest.suggestEl.querySelectorAll('.suggestion-note')];
+    assert.deepEqual(notes.map(el=>el.textContent),['Demo A','Demo B','']);
+    assert.equal(notes[2].hidden,true);
+    assert.equal(suggest.suggestions.values,values);
+  }finally{f.close();}
+});

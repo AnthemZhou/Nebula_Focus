@@ -1,8 +1,10 @@
 import {tableProfile, tableTitleProfiles} from './table-profile';
 
 export type RecordData = {path: string; properties: Record<string, unknown>};
-export type FieldType = 'text' | 'number' | 'checkbox' | 'date' | 'datetime' | 'list' | 'select' | 'multi-select' | 'relation' | 'attachment' | 'unknown';
-export type RecordField = {key: string; label: string; type: FieldType; writable: boolean; options?: string[]};
+export type FieldType = 'text' | 'number' | 'checkbox' | 'date' | 'datetime' | 'list' | 'select' | 'multi-select' | 'relation' | 'people' | 'attachment' | 'unknown';
+export type RecordPerson = {id: string; name: string};
+export type RecordField = {key: string; label: string; type: FieldType; writable: boolean; options?: string[];
+  people?: RecordPerson[]; targetCollection?: string; targetFolder?: string; inverseProperty?: string};
 export type RecordScope = {folder?: string; exactPath?: string; defaults: Record<string, unknown>};
 export class RecordError extends Error {
   constructor(public code: string, message: string, public details?: unknown) {super(message);}
@@ -67,6 +69,24 @@ export function recordFilter(filters: unknown[]): RecordFilter {
           if (folder) {if (required) scopes.push({folder: safePath(name.replace(/\/$/, ''), undefined, true)}); return record => inside(record.path, name.replace(/\/$/, ''));}
           throw new Error('file.hasTag requires a native tag index');
         }
+        const empty = /^(!?)(.+)\.isEmpty\(\)$/.exec(text);
+        if (empty) {
+          const key = ref(empty[2]);
+          return record => {
+            const value = valueOf(record, key);
+            const absent = value == null || value === '' || Array.isArray(value) && !value.length;
+            return empty[1] ? !absent : absent;
+          };
+        }
+        const relation = /^list\((.+)\)\.contains\(link\(("(?:[^"\\]|\\.)*")\)\)$/.exec(text);
+        if (relation) {
+          const key = ref(relation[1]), path = safePath(literal(relation[2])).replace(/\.md$/, '');
+          return record => {
+            const value = valueOf(record, key);
+            return (Array.isArray(value) ? value : [value]).some(item => typeof item === 'string' &&
+              /^\[\[([^#|\]]+)(?:\|[^\]]*)?\]\]$/.exec(item)?.[1].replace(/\.md$/, '') === path);
+          };
+        }
         const comparison = /^(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$/.exec(text);
         if (comparison) {
           const key = ref(comparison[1]), op = comparison[2], expected = literal(comparison[3].trim());
@@ -91,7 +111,10 @@ export function recordFilter(filters: unknown[]): RecordFilter {
           };
         }
         const contains = /^(.+)\.contains\((.*)\)$/.exec(text);
-        if (contains) {const key = ref(contains[1]), expected = literal(contains[2]); return record => {
+        if (contains) {
+          const guard = contains[1].split(/\s+&&\s+/);
+          if (guard.length > 2 || guard.length === 2 && guard[0] !== guard[1]) throw new Error('Unsupported contains guard');
+          const key = ref(guard[0]), expected = literal(contains[2]); return record => {
           const actual = valueOf(record, key); return Array.isArray(actual) ? actual.includes(expected) : typeof actual === 'string' && typeof expected === 'string' && actual.includes(expected);
         };}
         const negated = text.startsWith('!'), key = ref(negated ? text.slice(1) : text);
@@ -150,7 +173,7 @@ export function recordSchema(base: Record<string, unknown>, view: Record<string,
     if (profile?.tags[key] || list(view.tagProperties).map(fieldKey).includes(key)) type = profile?.tags[key] === 'multi' ? 'multi-select' : 'select';
     if (profile?.attachments.includes(key) || list(view.attachmentProperties).map(fieldKey).includes(key)) type = 'attachment';
     if (object(view.groupBy) && fieldKey(String(view.groupBy.property)) === key && list(view.groupOrder).length) type = 'select';
-    const types: FieldType[] = ['text', 'number', 'checkbox', 'date', 'datetime', 'list', 'select', 'multi-select', 'relation', 'attachment', 'unknown'];
+    const types: FieldType[] = ['text', 'number', 'checkbox', 'date', 'datetime', 'list', 'select', 'multi-select', 'relation', 'people', 'attachment', 'unknown'];
     if (typeof raw.type === 'string' && types.includes(raw.type as FieldType)) type = raw.type as FieldType;
     const savedPreference = preferences[JSON.stringify([basePath, key])];
     const preference = object(savedPreference) ? savedPreference : {};
@@ -159,7 +182,25 @@ export function recordSchema(base: Record<string, unknown>, view: Record<string,
       ...(object(view.groupBy) && fieldKey(String(view.groupBy.property)) === key ? list(view.groupOrder) : []), ...list(preference.added), ...list(raw.options)])]
       .filter(value => !hidden.includes(value) && !value.startsWith('formulaResult://'));
     const computed = records.some(record => list(record.properties.nf_unavailable_fields).includes(key));
+    const people: RecordPerson[] = [];
+    if (type === 'people') {
+      for (const user of Array.isArray(raw.people) ? raw.people : []) {
+        if (!object(user) || typeof user.id !== 'string' || !user.id.trim() || typeof user.name !== 'string' || !user.name.trim() ||
+            people.some(known => known.id === user.id)) throw new RecordError('invalid_database', `人员目录无效：${key}`);
+        people.push({id: user.id, name: user.name});
+      }
+    }
+    if (type === 'relation' && raw.targetCollection !== undefined &&
+        (typeof raw.targetCollection !== 'string' || !raw.targetCollection.trim()))
+      throw new RecordError('invalid_database', `关联数据源无效：${key}`);
+    if (raw.inverseProperty !== undefined && (type !== 'relation' || typeof raw.inverseProperty !== 'string' ||
+        !writableKey(raw.inverseProperty) || !raw.targetCollection || !raw.targetFolder))
+      throw new RecordError('invalid_database', `双向关联配置不完整：${key}`);
     fields.push({key, label, type, writable: writableKey(key) && raw.readOnly !== true && !computed,
+      ...(type === 'relation' && typeof raw.targetCollection === 'string' ? {targetCollection: raw.targetCollection} : {}),
+      ...(type === 'relation' && raw.targetFolder !== undefined ? {targetFolder: safePath(raw.targetFolder)} : {}),
+      ...(typeof raw.inverseProperty === 'string' ? {inverseProperty: raw.inverseProperty} : {}),
+      ...(type === 'people' ? {people} : {}),
       ...(['select', 'multi-select'].includes(type) ? {options} : {})});
   }
   const folder = typeof explicit.folder === 'string' ? safePath(explicit.folder, undefined, true) : filter.scope.folder;
@@ -180,10 +221,15 @@ export function validateFields(input: unknown, fields: RecordField[]): Record<st
     if (['text', 'select'].includes(field.type)) valid ||= typeof value === 'string';
     if (field.type === 'number') valid ||= typeof value === 'number' && Number.isFinite(value);
     if (field.type === 'checkbox') valid ||= typeof value === 'boolean';
-    if (field.type === 'date') valid ||= typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    if (field.type === 'date' || field.type === 'datetime') valid ||= typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
       !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
     if (field.type === 'datetime') valid ||= typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(Date.parse(value));
     if (['list', 'multi-select'].includes(field.type)) valid ||= strings;
+    if (field.type === 'people') {
+      valid ||= strings;
+      if (strings && (new Set(value).size !== value.length || value.some(id => !field.people?.some(user => user.id === id))))
+        throw new RecordError('unknown_person', `字段 ${key} 需要用户授权的实际人员 ID，每人仅一次`, {field});
+    }
     if (['relation', 'attachment'].includes(field.type)) valid ||= (typeof value === 'string' ? [value] : strings ? value : [false])
       .every(item => typeof item === 'string' && /^\[\[[^\r\n\]]+\]\]$/.test(item));
     if (field.type === 'unknown') valid ||= ['string', 'boolean'].includes(typeof value) || typeof value === 'number' && Number.isFinite(value) || strings;

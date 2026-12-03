@@ -40,3 +40,30 @@ test('cycles, unsupported functions and invalid field references cannot be used 
   const computed=new NotionRuleModel(schema,[row],ref=>ref);
   for(const f of computed.fields(row)) assert.ok(f.error);
 });
+test('literal split, join and trim separate verified text before applying a gray annotation',()=>{
+  const row={key:'r',source:'demo',properties:{Note:'  [A] done\ncheck B  ',Verified:'[A] done'}};
+  const schema={demo:{properties:{Note:{type:'rich_text'},Verified:{type:'rich_text'},
+    Display:formula('lets(n,prop("Note"),d,prop("Verified"),if(not empty(d) and contains(n,d),n.split(d).join("").trim() + "\\n" + d.style("gray"),n))')}}};
+  const result=new NotionRuleModel(schema,[row],ref=>ref,true).get(row,'Display');
+  assert.equal(result.runs.map(r=>r.text).join(''),'check B\n[A] done');
+  assert.deepEqual(result.runs.at(-1).marks,['gray']);
+  const mismatch={...row,properties:{...row.properties,Verified:'[A] done!'}};
+  assert.equal(new NotionRuleModel(schema,[mismatch],ref=>ref,true).get(mismatch,'Display'),row.properties.Note);
+});
+test('conditional text runs retain foreground and background through references, but snapshots stay plain',()=>{
+  const row={key:'r',source:'demo',properties:{Approved:true,Note:'Check'}};
+  const schema={demo:{properties:{Approved:{type:'checkbox'},Note:{type:'rich_text'},
+    Label:formula('if(prop("Approved"), style("OK","green","green_background"), style("Wait","yellow","yellow_background"))'),
+    Remark:formula('if(prop("Label") == "OK", prop("Note").style("gray"), prop("Note"))'),
+    Matches:formula('includes([prop("Label")], "OK")'),
+    Mixed:formula('prop("Label") + ": " + prop("Remark")'), Stripped:formula('unstyle(prop("Label"),"green_background")')}}};
+  const display=new NotionRuleModel(schema,[row],ref=>ref,true);
+  assert.equal(display.get(row,'Matches'),true);
+  assert.deepEqual(display.get(row,'Mixed').runs,[{text:'OK',marks:['green','green_background']},{text:': ',marks:[]},{text:'Check',marks:['gray']}]);
+  assert.deepEqual(display.get(row,'Stripped').runs,[{text:'OK',marks:['green']}]);
+  const pending={...row,properties:{Approved:false,Note:'Check'}};
+  const next=new NotionRuleModel(schema,[pending],ref=>ref,true);
+  assert.deepEqual(next.get(pending,'Label').runs,[{text:'Wait',marks:['yellow','yellow_background']}]);
+  assert.equal(next.get(pending,'Remark'),'Check');
+  assert.equal(new NotionRuleModel(schema,[row],ref=>ref).get(row,'Mixed'),'OK: Check');
+});

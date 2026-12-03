@@ -86,6 +86,24 @@ test('classification columns delegate to tag manager while title text and blank 
   } finally {f.headers.clear();f.close();}
 });
 
+test('native tag-only tables decorate the configured header and retain native behavior on sibling headers',()=>{
+  const f=fixture((view,prop)=>prop==='note.领域');
+  try {
+    f.view.config.name='发布记录';f.view.config.tagProperties=['领域'];
+    const tag=f.cell('note.领域'), title=f.cell('formula.想法');
+    const icon=f.doc.createElement('div');icon.className='bases-table-header-icon';
+    icon.innerHTML='<svg class="lucide-text"></svg>';tag.el.prepend(icon);
+    f.headers.attach(f.view);f.headers.attach(f.view);
+    assert.equal(icon.querySelectorAll('[data-icon="tag"]').length,1);
+    assert.equal(tag.nameEl.getAttribute('role'),'button');assert.equal(title.nameEl.hasAttribute('role'),false);
+    f.click(title.el);assert.equal(f.sorts,1);assert.equal(panel(f),null);
+    f.click(tag.el);assert.equal(f.sorts,1);
+    delete f.view.config.tagProperties;f.headers.attach(f.view);
+    assert.equal(icon.children.length,1);assert.ok(icon.firstElementChild.classList.contains('lucide-text'));
+    assert.equal(tag.nameEl.hasAttribute('role'),false);
+  } finally {f.headers.clear();f.close();}
+});
+
 test('header rename popover snapshots the clicked label typography rather than body or column values',()=>{
   const f=fixture();
   try {

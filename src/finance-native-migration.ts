@@ -5,7 +5,7 @@ export type MigrationResult = {converted: string[]; failed: string[]};
 
 /** Upgrade only the retired finance layout. Notes and user-created native views
  * are untouched. A recoverable original is saved before the atomic Base edit. */
-export async function migrateFinanceBases(vault: Vault, pluginId: string): Promise<MigrationResult> {
+export async function migrateFinanceBases(vault: Vault, pluginId: string, active = () => true): Promise<MigrationResult> {
   const result: MigrationResult = {converted: [], failed: []};
   const folder = normalizePath(`${vault.configDir}/plugins/${pluginId}/backups/native-tables`);
   const ensureFolder = async (path: string) => {
@@ -16,12 +16,13 @@ export async function migrateFinanceBases(vault: Vault, pluginId: string): Promi
     }
   };
   for (const file of vault.getFiles()) {
+    if (!active()) break;
     if (file.extension !== 'base') continue;
     let relevant = false;
     try {
       const original = await vault.read(file);
       // Do not parse or reserialize unrelated Bases, including malformed ones.
-      if (!original.includes('nebula-finance')) continue;
+      if (!active() || !original.includes('nebula-finance')) continue;
       relevant = true;
       const converted = convertFinanceBase(parseYaml(original));
       if (!converted) {result.failed.push(file.path); continue;}
@@ -33,7 +34,7 @@ export async function migrateFinanceBases(vault: Vault, pluginId: string): Promi
       await vault.adapter.write(backup, JSON.stringify({path: file.path, content: original}, null, 2));
       let changed = false;
       await vault.process(file, current => {
-        if (current !== original) return current;
+        if (!active() || current !== original) return current;
         changed = true;
         return stringifyYaml(converted.data);
       });

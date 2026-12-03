@@ -53,17 +53,22 @@ export function formatUnits(units: bigint, digits = 2): string {
 
 export function summarizeMoney(rows: MoneyRow[], incomeValue = '收入', expenseValue = '支出'): MoneySummary {
   const totals = new Map<string, CurrencyTotal>();
+  const precisions = new Map<string, number | null>();
   const result: MoneySummary = {rows: rows.length, included: 0, excluded: 0, issues: {}, currencies: []};
   const reject = (issue: MoneyIssue) => {result.excluded++; result.issues[issue] = (result.issues[issue] ?? 0) + 1;};
   for (const row of rows) {
     // An unrecognised/missing currency never joins a default CNY bucket.
     const currency = typeof row.currency === 'string' ? row.currency.trim().toUpperCase() : '';
     if (!/^[A-Z]{3}$/.test(currency)) {reject('missing-currency'); continue;}
-    if (!knownCurrency(currency)) {reject('unknown-currency'); continue;}
+    let digits = precisions.get(currency);
+    if (digits === undefined) {
+      digits = knownCurrency(currency) ? currencyDigits(currency) : null;
+      precisions.set(currency, digits);
+    }
+    if (digits === null) {reject('unknown-currency'); continue;}
     if (!incomeValue || !expenseValue || incomeValue === expenseValue || (row.direction !== incomeValue && row.direction !== expenseValue)) {
       reject('unknown-direction'); continue;
     }
-    const digits = currencyDigits(currency);
     const parsed = decimalUnits(row.amount, digits);
     if ('issue' in parsed) {reject(parsed.issue); continue;}
     // A signed amount plus an income/expense label is ambiguous; require an

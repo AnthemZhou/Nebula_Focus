@@ -1,14 +1,14 @@
 import {supportsIdeaTagCell} from './idea-tag-support';
-import {tableProfile} from './table-profile';
-import {isRelationValue, isTableRelationProperty, isTableTagProperty, RELATION_LINK_SELECTOR} from './semantic-property';
+import {tableProfile, tableTitleProfiles, type TableTitleProfile} from './table-profile';
+import {isRelationValue, isTableRelationProperty, isTableTagProperty} from './semantic-property';
 
-/** Header minima for every property, plus complete tag/relation label minima.
+/** Header minima for every property, plus complete classification label minima.
  * Wrap the native column-width accessor, which is shared by rendering, hit testing
  * and selection. Never change customWidth, configuration, or persisted note data.
  */
-import {IdeaView, IdeaCell, isNativeTableView, isIdeaCell, isHtmlElement, object} from './idea-native';
-type WidthInfo = {getWidth?: (...args: unknown[]) => number};
-type WidthEntry = {getValue(property: string): unknown};
+import {IdeaView, IdeaCell, IdeaEntry, isNativeTableView, isIdeaCell, isHtmlElement, object} from './idea-native';
+type WidthInfo = {customWidth?: number | null; contentWidth?: number | null; getWidth?: (...args: unknown[]) => number};
+type WidthEntry = Partial<IdeaEntry> & {getValue(property: string): unknown};
 type WidthView = IdeaView & {
   containerEl: HTMLElement;
   data: {data: WidthEntry[]; properties?: string[]};
@@ -17,7 +17,7 @@ type WidthView = IdeaView & {
   updateVirtualDisplay(): unknown;
 };
 function widthEntry(value: unknown): value is WidthEntry {return object(value) && typeof value.getValue === 'function';}
-function widthInfo(value: unknown): value is WidthInfo & Required<WidthInfo> {
+function widthInfo(value: unknown): value is WidthInfo & Required<Pick<WidthInfo, 'getWidth'>> {
   return object(value) && typeof value.getWidth === 'function';
 }
 function widthView(value: unknown): value is WidthView {
@@ -37,6 +37,8 @@ const FONT_PROPERTIES = ['font-family', 'font-size', 'font-weight', 'font-style'
 type WidthPatch = {
   info: WidthInfo;
   minimum: number;
+  preferred: number;
+  decoration: number;
   original: (...args: unknown[]) => number;
   wrapper: (...args: unknown[]) => number;
   descriptor?: PropertyDescriptor;
@@ -69,6 +71,18 @@ function displayLabel(value: string): string {
   return wiki[2] || wiki[1].split('/').pop()!.replace(/\.md(?=#|$)/i, '');
 }
 
+function displayTitle(entry: WidthEntry, title: TableTitleProfile): string {
+  const basename = entry.file?.basename;
+  const filename = typeof basename === 'string' ? basename : entry.file?.path?.split('/').pop()?.replace(/\.md$/i, '') ?? '';
+  if (title.kind === 'filename' && filename) return filename;
+  if (title.kind === 'property' && entry.getRawProperty) {
+    const name = entry.getRawProperty(title.titleProperty);
+    if (typeof name === 'string' && name.trim()) return name;
+  }
+  const value = entry.getValue(title.titleColumn);
+  return values(value)[0] || filename;
+}
+
 function nativeCell(view: WidthView, property: string): IdeaCell | null {
   // Horizontal virtualization removes cells from the document, but keeps the
   // native row's full cell list. Sample the same schema even when scrolled away.
@@ -86,29 +100,42 @@ class TextMeasure {
   private fonts = new Map<Element, string[]>();
   constructor(private doc: Document, private cache: Map<string, number>) {}
 
-  width(text: string, reference: Element): number {
+  widest(texts: Iterable<string>, reference: Element): number {
     let font = this.fonts.get(reference);
     if (!font) {
       const style = this.doc.defaultView!.getComputedStyle(reference);
       font = FONT_PROPERTIES.map(name => style.getPropertyValue(name));
       this.fonts.set(reference, font);
     }
-    const key = JSON.stringify([font, text]);
-    const cached = this.cache.get(key);
-    if (cached !== undefined) return cached;
+    let widest = 0;
+    const fragment = this.doc.createDocumentFragment();
+    const pending = new Map<HTMLSpanElement, string>();
+    for (const text of texts) {
+      const key = JSON.stringify([font, text]);
+      const cached = this.cache.get(key);
+      if (cached !== undefined) {widest = Math.max(widest, cached); continue;}
+      const span = this.doc.createElement('span');
+      span.setAttribute('aria-hidden', 'true'); span.className = 'bui-text-width-measure';
+      FONT_PROPERTIES.forEach((name, index) => span.style.setProperty(name, font[index]));
+      span.textContent = text; fragment.append(span); pending.set(span, key);
+    }
+    if (!pending.size) return widest;
+    // Mount all previously unseen names together; reading their widths needs one layout.
     if (!this.span) {
       this.span = this.doc.createElement('span');
-      this.span.setAttribute('aria-hidden', 'true');
       this.span.className = 'bui-text-width-measure';
+      this.span.setAttribute('aria-hidden', 'true');
       this.doc.body.append(this.span);
     }
-    FONT_PROPERTIES.forEach((name, index) => this.span!.style.setProperty(name, font[index]));
-    this.span.textContent = text;
-    const width = this.span.getBoundingClientRect().width;
-    if (Number.isFinite(width) && width > 0) this.cache.set(key, width);
-    return width;
+    this.span.replaceChildren(fragment);
+    for (const [span, key] of pending) {
+      const width = span.getBoundingClientRect().width;
+      if (Number.isFinite(width) && width > 0) {this.cache.set(key, width); widest = Math.max(widest, width);}
+    }
+    return widest;
   }
 
+  width(text: string, reference: Element): number {return this.widest([text], reference);}
   destroy() {this.span?.remove();}
 }
 
@@ -150,13 +177,20 @@ export class IdeaColumnWidths {
     const fontKey = `${this.revision}|${css.font}|${css.letterSpacing}|${host.ownerDocument.body.className}`;
     try {
       const profile = tableProfile(view);
+      const titles = host.ownerDocument.body.matches('.is-mobile, .bui-touch') ? tableTitleProfiles(view) : [];
       for (const property of view.data.properties ?? []) {
         const sample = nativeCell(view, property), cell = sample?.el;
         const info = view.columnInfo?.[property];
         if (!widthInfo(info)) continue;
         const labels = new Set<string>();
+        const title = titles.find(item => item.titleColumn === property);
+        const names = new Set<string>();
+        if (title && !info.customWidth) for (const entry of view.data.data) {
+          try {const name = displayTitle(entry, title); if (name) names.add(name);}
+          catch { /* A pending formula can supply its title on the next refresh. */ }
+        }
         let linkedValues = false;
-        for (const entry of view.data.data) {
+        for (const entry of isTableTagProperty(profile, property) ? view.data.data : []) {
           try {
             const value = entry.getValue(property);
             linkedValues ||= isRelationValue(value);
@@ -164,18 +198,36 @@ export class IdeaColumnWidths {
           } catch { /* Unsupported native values do not contribute to the column minimum. */ }
         }
         const relation = isTableRelationProperty(profile, property, cell, linkedValues);
-        const contentMinimum = relation || isTableTagProperty(profile, property);
+        const contentMinimum = !relation && isTableTagProperty(profile, property);
         const header = view.header.cells.find((cell: IdeaCell) => cell.prop === property);
         const label = header?.el?.querySelector('.bases-table-header-name')?.textContent ?? '';
         const kind = cell?.querySelector('.bases-table-cell')?.getAttribute('data-property-type') ?? '';
         const picker = !!cell && supportsIdeaTagCell(view, sample, property.slice(5), cell);
+        const titleLink = names.size ? cell?.querySelector<HTMLElement>('.bui-idea-title, .internal-link, .metadata-input-longtext') : null;
         const key = JSON.stringify([fontKey, label, kind, picker, relation, contentMinimum,
-          host.classList.contains('bui-ideas-base'), [...labels].sort()]);
+          host.classList.contains('bui-ideas-base'), [...labels].sort(), [...names], titleLink?.className, view.data.properties?.[0] === property]);
         let patch = state.patches.get(property);
         if (patch?.info === info && state.keys.get(property) === key) {present.add(property); continue;}
         if (!host.getBoundingClientRect().width) {if (patch) present.add(property); continue;}
-        const minimum = this.minimum(view, property, measure, [...labels], relation, contentMinimum);
+        const minimum = this.minimum(view, property, measure, [...labels], contentMinimum);
         if (!minimum) {if (patch) present.add(property); continue;}
+        let preferred = 0, decoration = 0;
+        if (names.size && header?.innerEl) {
+          const win = host.ownerDocument.defaultView!;
+          const headerLabel = header.el?.querySelector('.bases-table-header-label') ?? header.innerEl;
+          const headerStyle = win.getComputedStyle(headerLabel);
+          const iconWidth = pixels(headerStyle.getPropertyValue('--icon-xs'));
+          const gap = pixels(headerStyle.columnGap) || pixels(css.getPropertyValue('--size-4-1'));
+          const menuWidth = view.data.properties?.[0] === property ? pixels(css.getPropertyValue('--bui-touch-target')) : 0;
+          decoration = iconWidth + gap + menuWidth;
+          // Bases can nest the link in a padded value renderer. Include each box
+          // between the title text and the cell, even if its padding differs from the header.
+          let cellInsets = 0;
+          for (let el = titleLink; el && el !== cell; el = el.parentElement) cellInsets += horizontal(win.getComputedStyle(el));
+          const headerInsets = Math.max(horizontal(headerStyle), 2 * pixels(css.getPropertyValue('--size-4-2')));
+          const reference = titleLink ?? headerLabel.querySelector('.bases-table-header-name') ?? headerLabel;
+          preferred = Math.ceil(measure.widest(names, reference) + Math.max(cellInsets, headerInsets + iconWidth + gap) + menuWidth + 2);
+        }
         state.keys.set(property, key);
         present.add(property);
         if (patch && patch.info !== info) {
@@ -184,15 +236,18 @@ export class IdeaColumnWidths {
         if (!patch) {
           const descriptor = Object.getOwnPropertyDescriptor(info, 'getWidth');
           if (descriptor && !descriptor.configurable && !descriptor.writable) continue;
-          const next: WidthPatch = {info, minimum, original: info.getWidth, descriptor, wrapper: () => 0};
+          const next: WidthPatch = {info, minimum, preferred, decoration, original: info.getWidth, descriptor, wrapper: () => 0};
           next.wrapper = function(this: WidthInfo, ...args: unknown[]) {
-            return Math.max(next.original.apply(this, args), next.minimum);
+            const native = next.original.apply(this, args);
+            if (this.customWidth || !next.preferred) return Math.max(native, next.minimum);
+            // The native offscreen probe measures the undecorated value and includes renderer padding.
+            return Math.max(native, next.minimum, next.preferred, (this.contentWidth ?? 0) + next.decoration + 2);
           };
           try {info.getWidth = next.wrapper;} catch {continue;}
           if (info.getWidth !== next.wrapper) continue;
           state.patches.set(property, next); changed = true;
-        } else if (patch.minimum !== minimum) {
-          patch.minimum = minimum; changed = true;
+        } else if (patch.minimum !== minimum || patch.preferred !== preferred || patch.decoration !== decoration) {
+          patch.minimum = minimum; patch.preferred = preferred; patch.decoration = decoration; changed = true;
         }
       }
     } finally {measure.destroy();}
@@ -202,7 +257,7 @@ export class IdeaColumnWidths {
     return changed;
   }
 
-  private minimum(view: WidthView, property: string, measure: TextMeasure, labels: string[], relation: boolean, contentMinimum: boolean): number {
+  private minimum(view: WidthView, property: string, measure: TextMeasure, labels: string[], contentMinimum: boolean): number {
     const header = view.header.cells.find((cell: IdeaCell) => cell.prop === property);
     const headerName = header?.el?.querySelector<HTMLElement>('.bases-table-header-name');
     const label = header?.innerEl;
@@ -239,29 +294,22 @@ export class IdeaColumnWidths {
       cell.setAttribute('aria-hidden', 'true'); cell.inert = true;
       cell.removeAttribute('style');
       cell.classList.add('bui-tag-width-measure');
-      cell.classList.toggle('bui-tag-column', !relation);
-      cell.classList.toggle('bui-relation-column', relation);
-      cell.classList.add(relation ? 'bui-relation-property' : 'bui-semantic-property');
+      cell.classList.add('bui-tag-column', 'bui-semantic-property');
       const list = cell.querySelector('.multi-select-container');
       if (list && !list.querySelector('.multi-select-pill')) {
         const pill = cell.ownerDocument.createElement('div');
-        pill.className = relation ? 'multi-select-pill bui-relation-pill' : 'multi-select-pill bui-native-tag bui-semantic-tag';
+        pill.className = 'multi-select-pill bui-native-tag bui-semantic-tag';
         const content = pill.appendChild(cell.ownerDocument.createElement('div'));
-        content.className = `multi-select-pill-content${relation ? ' bui-relation-link' : ''}`; content.textContent = labels[0] ?? ' ';
+        content.className = 'multi-select-pill-content'; content.textContent = labels[0] ?? ' ';
         const remove = pill.appendChild(cell.ownerDocument.createElement('div'));
         remove.className = 'multi-select-pill-remove-button';
         const icon = remove.appendChild(cell.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg'));
         icon.classList.add('svg-icon'); icon.setAttribute('width', '24'); icon.setAttribute('height', '24');
         list.prepend(pill);
       }
-      if (relation) for (const link of cell.querySelectorAll<HTMLElement>(RELATION_LINK_SELECTOR)) {
-        const pill = link.closest<HTMLElement>('.multi-select-pill');
-        pill?.classList.add('bui-relation-pill');
-        (pill?.querySelector('.multi-select-pill-content') ?? link).classList.add('bui-relation-link');
-      }
-      if (!relation) for (const pill of cell.querySelectorAll('.multi-select-pill'))
+      for (const pill of cell.querySelectorAll('.multi-select-pill'))
         pill.classList.add('bui-native-tag', 'bui-semantic-tag');
-      if (!relation && labels.length) for (const input of cell.querySelectorAll('.metadata-input-longtext')) {
+      if (labels.length) for (const input of cell.querySelectorAll('.metadata-input-longtext')) {
         input.classList.add('bui-native-tag', 'bui-semantic-tag');
         if (!input.textContent) input.textContent = labels[0];
       }

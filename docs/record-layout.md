@@ -9,6 +9,9 @@ Place `nebula-record-layouts.json` alongside the record folder or in an ancestor
 ```json
 {
   "version": 1,
+  "propertyVisibility": {
+    "collection:example-projects": {"Contract": "shown", "Notes": "folded", "Legacy ID": "hidden"}
+  },
   "profiles": {
     "example-projects": {
       "metrics": [
@@ -36,6 +39,8 @@ Place `nebula-record-layouts.json` alongside the record folder or in an ancestor
 ```
 
 ## Schema
+
+On a note, right-click a property name and choose **属性是否可见**. Use `shown` to keep a field visible, `folded` to show it when you expand the other properties, or `hidden` to hide it even after expansion. **管理隐藏属性** lets you restore it. Imported records share these choices through the collection entry in `propertyVisibility` shown above. Standalone notes store their choices in `nf_record_layout.propertyVisibility` in frontmatter.
 
 A single Markdown page can declare its own profile under `nf_record_layout` in its YAML frontmatter. Use the same `metrics` and `tabs` fields as a collection profile. This page-level profile takes precedence over the folder configuration and works for standalone notes. Open the record inspector to see the result.
 
@@ -84,6 +89,8 @@ Unknown configuration fields are rejected. Configuration does not accept executa
 The inspector keeps all original properties, outgoing links, backlinks, missing fields, and source provenance in a collapsed section. Following a related row from a configured layout stays in the inspector with a back action. **Open note** opens the native file; modifier-click opens a native tab. Attachment and heading links retain native navigation. The refresh button reloads current data. No notes, frontmatter, Bases, or settings are written by this feature.
 
 ## 中文
+
+在笔记里右键点击属性名，选择「属性是否可见」。「始终显示」让字段常驻，「折叠时隐藏」让字段随「其他属性」展开，「始终隐藏」则可从「管理隐藏属性」恢复。导入的同一数据库共用上方 JSON 示例中的 `propertyVisibility` 设置。独立笔记把设置写在页首的 `nf_record_layout.propertyVisibility` 中。
 
 记录布局为只读详情面板增加「顶部指标＋关联表格标签页」。主账本与编辑仍使用原生 `.base`；此功能不修改 Markdown 正文或属性，不执行 Notion 公式，也不将样本合计当作全库结果。
 

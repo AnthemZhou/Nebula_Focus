@@ -1,5 +1,5 @@
-import {isIdeaViewMetadata, isIdeaCell} from './idea-native';
-import {tableProfile} from './table-profile';
+import {isNativeTableViewMetadata, isIdeaCell} from './idea-native';
+import {tableTags} from './table-profile';
 import {containsRelationLink} from './semantic-property';
 
 export const IDEA_TAG_READ_ONLY = '[disabled], [aria-disabled="true"], [aria-readonly="true"], [data-readonly="true"], ' +
@@ -20,8 +20,8 @@ export function readIdeaTagValues(value: unknown, mode?: 'single' | 'multi'): st
 /** Shared by live pickers and inert row measurements. Connection/visibility
  * checks belong to the live editor; detached native measurement rows are valid. */
 export function supportsIdeaTagCell(view: unknown, cell: unknown, property: string, anchor: HTMLElement): boolean {
-  if (!isIdeaViewMetadata(view) || !isIdeaCell(cell)) return false;
-  const mode = tableProfile(view)?.tags[property];
+  if (!isNativeTableViewMetadata(view) || !isIdeaCell(cell)) return false;
+  const mode = tableTags(view)?.[property];
   if (mode !== 'single' && mode !== 'multi') return false;
   const entry = cell.renderer?.entry;
   if (view?._loaded === false || view?.isReadOnly === true || view?.readOnly === true ||

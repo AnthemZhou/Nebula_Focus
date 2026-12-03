@@ -197,13 +197,18 @@ test('temporarily detached live phone embeds keep their presentation; actual unl
   }finally{f.close();}
 });
 
-test('navigation discovery is coalesced before paint and does not run after disposal',async()=>{
+test('navigation decorates the destination before paint and shares a deferred workspace scan',async()=>{
   const f=fixture();try{
-    let scans=0;f.plugin.scan=()=>scans++;
-    f.plugin.schedule();f.plugin.scheduleNavigation();f.plugin.scheduleNavigation();
-    await Promise.resolve();assert.equal(scans,1);assert.equal(f.plugin.timer,0);
+    let scans=0,notes=0;
+    const active={};
+    f.plugin.app.workspace.getActiveViewOfType=()=>active;
+    f.plugin.decorateNote=view=>{assert.equal(view,active);notes++;};
+    f.plugin.scan=()=>scans++;
+    f.plugin.schedule();const pending=f.plugin.timer;
+    f.plugin.scheduleNavigation();f.plugin.scheduleNavigation();
+    await Promise.resolve();assert.equal(notes,1);assert.equal(scans,0);assert.equal(f.plugin.timer,pending);
     f.plugin.scheduleNavigation();f.plugin.disposed=true;
-    await Promise.resolve();assert.equal(scans,1);
+    await Promise.resolve();assert.equal(notes,1);
   }finally{f.close();}
 });
 test('unknown group configuration and oversized datasets keep native view', () => {
@@ -852,24 +857,52 @@ test('rapid appearance switches serialize preferences alongside tag edits and ke
   } finally {f.close();}
 });
 
-test('mobile page controls reserve their touch width in ordinary file-name and explicit-property tables', () => {
+test('mobile page icons follow the header inset and the menu has its own space in file and property title cells', () => {
   const f=fixture();
   try {
     const style=f.doc.createElement('style'); style.textContent=fs.readFileSync('styles.css','utf8'); f.doc.head.append(style);
     // Plain native tables intentionally have no full table enhancement profile.
-    f.doc.body.innerHTML='<div class="bases-view"><div class="bases-td bui-title-column"><div class="bui-idea-title-cell"><button class="bui-idea-page-button"></button><a class="internal-link bui-idea-title">文件名称</a></div></div><div class="bases-td bui-title-column"><div class="bui-idea-title-cell"><div class="metadata-input-longtext bui-idea-title" contenteditable="true">属性标题</div></div></div></div>';
+    f.doc.body.innerHTML='<div class="bases-view"><div class="bases-td bui-title-column bui-row-actions-cell"><div class="bases-table-cell bui-idea-title-cell"><button class="bui-idea-page-button"></button><a class="internal-link bui-idea-title">文件名称</a></div><span class="bui-row-action-shade"></span><button class="bui-row-menu-button"></button></div><div class="bases-td bui-title-column"><div class="bases-table-cell bui-idea-title-cell"><div class="metadata-input-longtext bui-idea-title" contenteditable="false">属性标题</div></div></div></div>';
+    const css=selector=>f.dom.window.getComputedStyle(f.doc.querySelector(selector));
+    const labelInset='calc(var(--icon-xs) + var(--size-4-1))';
     for(const mode of ['is-mobile','bui-touch']) {
       f.doc.body.className=`bui-enabled ${mode}`;
       for(const title of f.doc.querySelectorAll('.bui-idea-title'))
-        assert.equal(f.dom.window.getComputedStyle(title).paddingInlineStart,'calc(var(--bui-touch-target) - 8px)',`${mode}: native cell padding plus title inset must equal the icon hit width`);
+        assert.equal(f.dom.window.getComputedStyle(title).paddingInlineStart,labelInset);
+      assert.equal(css('.bui-idea-page-button').paddingInlineStart,'var(--size-4-2)');
+      assert.equal(css('.bui-row-action-shade').display,'none');
+      assert.equal(css('.bui-row-actions-cell > .bases-table-cell').maxWidth,'calc(100% - var(--bui-touch-target))');
+      assert.equal(css('.bui-row-menu-button').backgroundColor,'rgba(0, 0, 0, 0)');
     }
     f.doc.body.className='bui-enabled';
     for(const title of f.doc.querySelectorAll('.bui-idea-title'))
-      assert.notEqual(f.dom.window.getComputedStyle(title).paddingInlineStart,'calc(var(--bui-touch-target) - 8px)');
+      assert.notEqual(f.dom.window.getComputedStyle(title).paddingInlineStart,labelInset);
     f.doc.body.className='is-mobile';
     for(const title of f.doc.querySelectorAll('.bui-idea-title'))
-      assert.notEqual(f.dom.window.getComputedStyle(title).paddingInlineStart,'calc(var(--bui-touch-target) - 8px)');
+      assert.notEqual(f.dom.window.getComputedStyle(title).paddingInlineStart,labelInset);
   } finally {f.close();}
+});
+
+test('view switcher distinguishes the displayed view from the focused suggestion', () => {
+  const dom=new JSDOM('<body class="bui-enabled"><div class="bases-views-page"><div data-group="views">' +
+    '<div class="suggestion-item bases-toolbar-menu-item mod-active">Current</div>' +
+    '<div class="suggestion-item bases-toolbar-menu-item is-selected" tabindex="0">Other</div></div>' +
+    '<div data-group="actions"><div class="suggestion-item bases-toolbar-menu-item">Add view</div></div></div></body>');
+  const doc=dom.window.document;
+  try {
+    const style=doc.createElement('style'); style.textContent=fs.readFileSync('styles.css','utf8'); doc.head.append(style);
+    const [first,second,action]=doc.querySelectorAll('.bases-toolbar-menu-item');
+    const ink=row=>dom.window.getComputedStyle(row).color;
+    second.focus();
+    assert.equal(ink(first),'var(--text-normal)');
+    assert.equal(ink(second),'var(--text-muted)');
+    assert.notEqual(ink(action),'var(--text-muted)');
+    first.classList.remove('mod-active'); second.classList.add('mod-active');
+    assert.equal(ink(first),'var(--text-muted)');
+    assert.equal(ink(second),'var(--text-normal)');
+    doc.body.classList.remove('bui-enabled');
+    assert.notEqual(ink(first),'var(--text-muted)');
+  } finally {dom.window.close();}
 });
 
 test('tag option additions/removals save atomically with order and retain concurrent preferences', async () => {

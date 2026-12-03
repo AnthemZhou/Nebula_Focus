@@ -4,10 +4,10 @@ const {buildSync} = require('esbuild');
 const YAML = require('yaml');
 const {webcrypto} = require('node:crypto');
 const front = content => {const match = /^---\r?\n([^]*?)\r?\n---(?:\r?\n|$)/.exec(content); return {exists: !!match, frontmatter: match?.[1] ?? '', contentStart: match?.[0].length ?? 0};};
-class TFile {constructor(path) {this.path = path; this.name = path.split('/').pop(); this.extension = this.name.split('.').pop(); this.basename = this.name.slice(0, -this.extension.length - 1);}}
+class TFile {constructor(path) {this.path = path; this.name = path.split('/').pop(); this.extension = this.name.split('.').pop(); this.basename = this.name.slice(0, -this.extension.length - 1); this.stat={mtime:1,size:10};}}
 class TFolder {constructor(path) {this.path = path;}}
 const mod = {exports: {}};
-new Function('require', 'module', 'exports', 'crypto', buildSync({entryPoints: ['src/record-api.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian']}).outputFiles[0].text)(() => ({TFile, TFolder, getFrontMatterInfo: front, parseYaml: YAML.parse, stringifyYaml: YAML.stringify}), mod, mod.exports, webcrypto);
+new Function('require', 'module', 'exports', 'crypto', buildSync({entryPoints: ['src/record-api.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian','yaml']}).outputFiles[0].text)(name => name==='yaml' ? YAML : ({TFile, TFolder, getFrontMatterInfo: front, parseYaml: YAML.parse, stringifyYaml: YAML.stringify}), mod, mod.exports, webcrypto);
 const {RecordService} = mod.exports;
 const base = {filters: {and: ['file.ext == "md"', 'file.inFolder("Records")']}, views: [{name: '待报销', type: 'table', filters: {and: ['note["nf_source_collection"] == "costs"', '报销状态 != "已报销"']},
   order: ['note.费用内容', '金额', '日期', '报销状态', '凭证', '项目', '完成', '公式'], numberProperties: ['金额'], dateProperties: ['日期'],
@@ -26,7 +26,7 @@ function fixture(config = base) {
   const app = {vault, metadataCache: {getFirstLinkpathDest: path => vault.getFileByPath(path) ?? vault.getFileByPath(path + '.md')}, fileManager: {getAvailablePathForAttachment: async name => 'Attachments/' + name}};
   const service = new RecordService(app);
   const call = input => service.handle({database: 'Views/Finance.base', view: '待报销', ...input});
-  return {service, call, add, files, contents, hook: fn => {processHook = fn;}};
+  return {app, service, call, add, files, contents, hook: fn => {processHook = fn;}};
 }
 const create = {action: 'create', title: '打车报销', requestId: 'expense-1', properties: {金额: 23.5, 日期: '2026-11-15', 报销状态: '未报销', 凭证: ['[[Attachments/receipt.png]]'], 项目: ['[[Projects/A]]']}, body: '客户拜访\n'};
 const good = response => {assert.equal(response.ok, true, JSON.stringify(response)); return response.result;};
@@ -107,4 +107,151 @@ test('attachments store original bytes and validate size and extension', async (
   const f = fixture(), data = new Uint8Array([1, 2, 3]).buffer;
   const saved = await f.service.storeAttachment('new.png', data); assert.equal(f.contents.get(saved.path), data); assert.ok(saved.wikiLink.includes('new.png'));
   await assert.rejects(() => f.service.storeAttachment('bad.exe', data), /图片/);
+});
+
+test('directed relation persists the exact page, rejecting another ledger and another source', async () => {
+  const config = structuredClone(base);
+  config.views[0].nebulaRecords.fields.项目 = {type:'relation', targetCollection:'projects', targetFolder:'Projects'};
+  const f = fixture(config);
+  f.add('Projects/A.md','---\nnf_source_collection: projects\n---\n');
+  f.add('Projects/Other.md','---\nnf_source_collection: invoices\n---\n');
+  f.add('Archive/A.md','---\nnf_source_collection: projects\n---\n');
+  for (const path of ['Projects/Other','Archive/A']) {
+    error(await f.call({...create,properties:{项目:[`[[${path}]]`]}}),'wrong_relation_target');
+  }
+  const input = {...create,properties:{项目:['[[Projects/A.md|示例]]']}};
+  const before = good(await f.call(input));
+  assert.deepEqual(input.properties.项目,['[[Projects/A.md|示例]]']);
+  assert.deepEqual(good(await f.call({action:'read',path:before.path})).properties.项目,['[[Projects/A|示例]]']);
+  assert.equal(good(await f.call(input)).idempotent,true);
+  error(await f.call({action:'update',path:before.path,expectedRevision:before.revision,properties:{项目:['[[Archive/A]]']}}),'wrong_relation_target');
+});
+
+test('people persist verified IDs and display names together, including same-name members', async () => {
+  const config=structuredClone(base), people=[{id:'person-1',name:'同名成员'},{id:'person-2',name:'同名成员'}];
+  config.views[0].nebulaRecords.fields.操作人={type:'people',people};
+  config.views[0].nebulaRecords.fields.操作时间={type:'datetime'};
+  const f=fixture(config), snapshot=new Map(f.contents);
+  const schema=good(await f.call({action:'schema'}));assert.deepEqual(schema.fields.find(field=>field.key==='操作人').people,people);
+  good(await f.call({action:'query'}));assert.deepEqual(f.contents,snapshot);
+  for(const input of ['联系人', ['同名成员'], ['person-9'], ['person-1','person-1']]) {
+    error(await f.call({...create,properties:{操作人:input}}),typeof input==='string'?'invalid_field_type':'unknown_person');
+  }
+  const result=good(await f.call({...create,properties:{操作人:['person-2'],操作时间:'2026-12-01T13:10:00+08:00'}}));
+  const read=good(await f.call({action:'read',path:result.path}));
+  assert.deepEqual(read.properties.操作人,['同名成员']);assert.deepEqual(read.people.操作人,[people[1]]);
+  assert.deepEqual(read.properties.操作时间,'2026-12-01T13:10:00+08:00');
+  const changed=good(await f.call({action:'update',path:read.path,expectedRevision:read.revision,properties:{操作人:['person-1'],操作时间:'2026-12-01'}}));
+  assert.deepEqual(changed.people.操作人,[people[0]]);assert.equal(changed.properties.操作时间,'2026-12-01');
+  const removed=good(await f.call({action:'update',path:read.path,expectedRevision:changed.revision,properties:{操作人:null}}));
+  assert.equal(removed.properties.操作人,undefined);assert.equal(removed.people,undefined);
+});
+
+test('dual relations recover an interrupted create, reparent including retry after leaving a view, and clear without losing other members',async()=>{
+  const config=structuredClone(base);
+  config.views[0].nebulaRecords.fields.项目={type:'relation',targetFolder:'Projects',targetCollection:'projects',inverseProperty:'子记录'};
+  const f=fixture(config), parent=id=>f.add(`Projects/${id}.md`,'---\nnf_source_collection: projects\n子记录: ["[[Records/其他|旧链接]]"]\n---\n# 正文');
+  parent('A');parent('B');
+  const members=id=>YAML.parse(front(f.contents.get('Projects/'+id+'.md')).frontmatter).子记录;
+  f.hook(file=>{if(file.path==='Projects/A.md')throw Error('temporary disk error');});
+  error(await f.call(create),'relation_sync_pending');
+  assert.equal(f.files.has('Records/打车报销.md'),true);
+  assert.deepEqual(good(await f.call({action:'read',path:'Records/打车报销.md'})).pendingRelations,['项目']);
+  f.hook(undefined);const done=good(await f.call(create));
+  assert.equal(done.idempotent,true);assert.equal(members('A').length,2);
+  assert.equal(done.pendingRelations,undefined);
+  const move={action:'update',path:done.path,expectedRevision:done.revision,properties:{项目:['[[Projects/B]]'],报销状态:'已报销'}};
+  f.hook(file=>{if(file.path==='Projects/B.md')throw Error('temporary disk error');});
+  error(await f.call(move),'relation_sync_pending');
+  f.hook(undefined);const moved=good(await f.call(move));
+  assert.equal(moved.idempotent,true);assert.equal(moved.matchesView,false);
+  assert.deepEqual(members('A'),['[[Records/其他|旧链接]]']);
+  assert.deepEqual(members('B'),['[[Records/其他|旧链接]]','[[Records/打车报销|打车报销]]']);
+  assert.ok(f.contents.get('Projects/B.md').endsWith('# 正文'));
+  // An unfiltered view can clear an already-settled record.
+  config.views.push({...config.views[0],name:'全部',filters:'note.nf_source_collection == "costs"'});
+  f.add('Views/Finance.base',YAML.stringify(config));
+  const cleared=good(await f.call({action:'update',view:'全部',path:done.path,expectedRevision:moved.revision,properties:{项目:null}}));
+  assert.equal(cleared.updated,true);assert.deepEqual(members('B'),['[[Records/其他|旧链接]]']);
+});
+
+test('concurrent edit of the inverse field survives an interruption and same-request retry',async()=>{
+  const config=structuredClone(base);
+  config.views[0].nebulaRecords.fields.项目={type:'relation',targetFolder:'Projects',targetCollection:'projects',inverseProperty:'子记录'};
+  const f=fixture(config);
+  f.add('Projects/A.md','---\nnf_source_collection: projects\n子记录: []\n---\n正文');
+  f.hook(file=>{if(file.path==='Projects/A.md'){f.hook(undefined);f.contents.set(file.path,'---\nnf_source_collection: projects\n子记录: ["[[Records/并发编辑]]"]\n---\n新正文');}});
+  error(await f.call(create),'relation_sync_pending');
+  assert.ok(f.contents.get('Projects/A.md').includes('并发编辑'));
+  assert.equal(good(await f.call(create)).idempotent,true);
+  assert.deepEqual(YAML.parse(front(f.contents.get('Projects/A.md')).frontmatter).子记录,['[[Records/并发编辑]]','[[Records/打车报销|打车报销]]']);
+  assert.ok(f.contents.get('Projects/A.md').endsWith('新正文'));
+});
+
+test('generated relation, empty and guarded text filters page through all results without writes',async()=>{
+  const config=structuredClone(base);
+  config.views[0].filters={and:['note["金额"].isEmpty()','!note["项目"].isEmpty()','note["备注"] && note["备注"].contains("测试")',
+    'list(note["项目"]).contains(link("Projects/A"))']};
+  const f=fixture(config);
+  for(let i=103;i>0;i--) f.add(`Records/${i}.md`,'---\n项目: ["[[Projects/A|方案]]"]\n备注: 分页测试\n---\n');
+  f.add('Records/excluded.md','---\n项目: ["[[Archive/A|方案]]"]\n备注: 分页测试\n---\n');
+  const snapshot=new Map(f.contents), first=good(await f.call({action:'query',limit:100}));
+  const last=good(await f.call({action:'query',limit:100,offset:first.nextOffset}));
+  assert.equal(first.total,103);assert.equal(first.nextOffset,100);assert.equal(last.nextOffset,null);
+  const paths=[...first.records,...last.records].map(record=>record.path);
+  assert.deepEqual(paths,[...new Set(paths)].sort());assert.equal(paths.length,103);assert.deepEqual(f.contents,snapshot);
+});
+
+test('native metadata events sync real edits and undo, while initial indexing does not repair or log',async()=>{
+  const f=fixture(), listeners={}, mod={exports:{}}, commands=[], notices=[];
+  new Function('require','module','exports',buildSync({entryPoints:['src/record-relation-watch.ts'],bundle:true,
+    write:false,platform:'node',format:'cjs',external:['obsidian','yaml']}).outputFiles[0].text)(name=>name==='yaml'?YAML:({TFile,getFrontMatterInfo:front,parseYaml:YAML.parse,Notice:class{constructor(text){notices.push(text);}}}),mod,mod.exports);
+  const app=f.app;
+  for(const emitter of [app.vault,app.metadataCache]) emitter.on=(event,callback)=>{listeners[event]=callback;return event;};
+  app.metadataCache.getFileCache=file=>({frontmatter:YAML.parse(front(f.contents.get(file.path)).frontmatter)});
+  const src='Finance/Records/costs/row.md',dest='Finance/Records/projects/A.md';
+  const row={nf_source_collection:'costs',名称:'记录',关联:[]};
+  const body=value=>'---\n'+YAML.stringify(value).trimEnd()+'\n---\n正文';
+  const file=f.add(src,body(row));f.add(dest,body({nf_source_collection:'projects',子记录:[]}));
+  f.add('Finance/nebula-notion-rules.json',JSON.stringify({version:1,sources:{costs:{properties:{
+    名称:{type:'title'},关联:{type:'relation',relation:{data_source_id:'projects',dual_property:{synced_property_name:'子记录'}}}}},
+    projects:{properties:{子记录:{type:'relation',relation:{data_source_id:'costs',dual_property:{synced_property_name:'关联'}}}}}}}));
+  app.workspace={onLayoutReady:fn=>fn(),getActiveFile:()=>file};
+  const watch=new mod.exports.RecordRelationWatch(app,()=>f.service);
+  watch.register({register(){},registerEvent(){},addCommand:c=>commands.push(c)});
+  const notify=async()=>{listeners.changed(file,'',app.metadataCache.getFileCache(file));await f.service.queueWrite(async()=>{});};
+  const inverse=()=>YAML.parse(front(f.contents.get(dest)).frontmatter).子记录;
+  await notify();assert.deepEqual(inverse(),[]);
+  for(const [value,wanted] of [[['[[Finance/Records/projects/A]]'],['[[Finance/Records/costs/row|记录]]']],[[],[]]]) {
+    f.contents.set(src,body({...row,关联:value}));listeners.modify(file);await notify();assert.deepEqual(inverse(),wanted);
+  }
+  assert.equal(notices.length,0);assert.equal(commands[0].checkCallback(true),true);
+});
+
+test('opt-in ledger read and filtered query recalculate from all current records without cache or writes', async()=>{
+  const config=structuredClone(base);
+  config.views[0].filters={and:['note.nf_source_collection == "costs"','note["计算值"] > 5']};
+  const f=fixture(config);
+  const sources={
+    costs:{properties:{项目:{type:'relation',relation:{data_source_id:'projects'}},
+      计算值:{type:'rollup',rollup:{function:'sum',relation_property_name:'项目',rollup_property_name:'分值'}},
+      不可计算:{type:'formula',formula:{expression:'badFunction()'}}}},
+    projects:{properties:{输入:{type:'number'},分值:{type:'formula',formula:{expression:'prop("输入") * 2'}}}},
+  };
+  f.add('nebula-notion-rules.json',JSON.stringify({version:1,sources}));
+  f.add('Records/item.md','---\nnf_source_collection: costs\n项目: ["[[Projects/A|说明]]"]\n计算值: 1\n不可计算: 99\n---\n');
+  f.add('Projects/A.md','---\nnf_source_collection: projects\n输入: 9\n分值: 0\n---\n');
+  f.add('_source/clone.md','---\nnf_source_collection: projects\n输入: 999\n---\n');
+  let before=new Map(f.contents);
+  const legacy=good(await f.call({action:'query'}));assert.equal(legacy.total,0);
+  const live=good(await f.call({action:'query',computed:['计算值']}));assert.equal(live.total,1);
+  assert.equal(live.records[0].properties.计算值,18);
+  assert.deepEqual(f.contents,before);
+  f.add('Projects/A.md','---\nnf_source_collection: projects\n输入: 11\n---\n');before=new Map(f.contents);
+  const detail=good(await f.call({action:'read',path:'Records/item.md',computed:true}));
+  assert.equal(detail.properties.计算值,22);
+  assert.ok(detail.computed.errors.不可计算);assert.equal(detail.properties.不可计算,undefined);
+  assert.deepEqual(f.contents,before);
+  error(await f.call({action:'read',path:'Records/item.md',computed:['项目']}),'invalid_computed');
+  error(await f.call({action:'create',computed:true,title:'示例',requestId:'example'}),'invalid_computed');
 });

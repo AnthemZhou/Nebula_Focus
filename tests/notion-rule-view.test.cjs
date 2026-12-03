@@ -36,9 +36,13 @@ test('registered rule block selects fields, refreshes after related edits and di
   let block,child;
   const plugin={app,register(){},registerMarkdownCodeBlockProcessor(name,fn){assert.equal(name,'nebula-notion-rules');block=fn;},addCommand(){}};
   function mount(source,path){m.exports.registerNotionRules(plugin);block(source,el,{sourcePath:path,addChild(item){child=item;child.load();}});}
-  const cells=()=>el.children[0].children.find(e=>e.tag==='tbody').children.map(row=>row.children.map(c=>c.text));
+  const content=node=>node.text+node.children.map(content).join('');
+  const cells=()=>el.children[0].children.find(e=>e.tag==='tbody').children.map(row=>row.children.map(content));
     mount('account-one\nDouble\nTotal','Book/Dashboard.md');await tick();
     assert.deepEqual(cells(),[['Double','8'],['Total','4']]);
+    const first=el.children[0].children.find(e=>e.tag==='tbody').children[0];
+    assert.equal(first.children[0].children.length,0);
+    assert.equal(first.children[1].children[0].tag,'button');
     props.get(payment).Amount=6;events.emit('changed',payment);await tick();
     assert.deepEqual(cells(),[['Double','12'],['Total','6']]);
     sources.accounts.properties.Double.formula.expression='prop("Total") * 3';events.emit('modify',rules);await tick();

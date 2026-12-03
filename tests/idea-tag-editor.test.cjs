@@ -78,6 +78,26 @@ function fixture({delayed=false, failed=false, orderStore, basePath='Bases/想�
     close(){editor.clear();dom.window.close();}};
 }
 
+test('a file-name table edits only its declared select columns and saves scalar values',async()=>{
+  const f=fixture({name:'发布记录',records:[
+    {发布平台:'B站',内容类型:'预告',备注:'教程'},
+    {发布平台:'小红书',内容类型:'教程'},
+    {内容类型:'短视频内容'},
+  ]});
+  try {
+    f.view.config.get=key=>key==='tagProperties'?['发布平台','note.内容类型']:undefined;
+    f.editor.attach(f.view);
+    assert.equal(f.open('备注'),null);
+    assert.ok(f.open('发布平台'));assert.deepEqual(f.options(),['B站','小红书']);
+    assert.equal(f.writes.length,0);
+    f.mouse(f.option('小红书'));await f.tick();
+    assert.equal(f.entry.raw.发布平台,'小红书');
+    assert.ok(f.open('内容类型'));assert.deepEqual(f.options(),['预告','教程','短视频内容']);
+    assert.equal(f.entry.raw.内容类型,'预告');
+    delete f.view.config.get;f.editor.attach(f.view);assert.equal(f.open('发布平台'),null);
+  } finally {f.close();}
+});
+
 test('popover snapshots the actual cell typography once and preserves mobile text scaling',()=>{
   const f=fixture();try{
     f.doc.body.classList.add('is-mobile');

@@ -1,12 +1,15 @@
 import {App, TFile, TFolder, getFrontMatterInfo, parseYaml, stringifyYaml} from 'obsidian';
-import {RecordError, object, recordFilter, recordSchema, safePath, validateFields, type RecordData} from './record-rules';
+import {RecordError, object, recordFilter, recordSchema, safePath, validateFields, type RecordData, type RecordField} from './record-rules';
 import {noteSource} from './note-source';
+import {recordCalculations, recordRulesFile, type Computations} from './record-calculations';
+import {dualFields, RELATION_PENDING, RecordRelations} from './record-relations';
 
 const MAX_BODY = 200_000;
 const REQUEST_ID = 'nf_record_request_id', REQUEST_HASH = 'nf_record_request_hash';
+const RELATION_UPDATE = 'nf_last_relation_update';
 type Snapshot = RecordData & {file: TFile; content: string};
 type Database = {file: TFile; source: string; base: Record<string, unknown>; view: Record<string, unknown>;
-  filter: ReturnType<typeof recordFilter>; records: Snapshot[]; candidates: Snapshot[]; schema: ReturnType<typeof recordSchema>};
+  filter: ReturnType<typeof recordFilter>; records: Snapshot[]; candidates: Snapshot[]; schema: ReturnType<typeof recordSchema>; calculations?: Computations};
 export type RecordResponse = {ok: true; result: unknown} | {ok: false; error: {code: string; message: string; details?: unknown}};
 const scalarText = (value: unknown, label: string, maximum = 1000) => {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw new RecordError('invalid_input', `${label} 不能为空，且不能超过 ${maximum} 字符`);
@@ -27,11 +30,37 @@ function serialize(properties: Record<string, unknown>, body: string) {
   return Object.keys(properties).length ? `---\n${stringifyYaml(properties).trimEnd()}\n---\n${body}` : body;
 }
 
+// Obsidian displays the names. The adjacent metadata retains Notion identity,
+// including the case where two authorized people have the same display name.
+function applyPeople(patch: Record<string, unknown>, previous: Record<string, unknown>, fields: RecordField[]) {
+  const shadow = object(previous.nf_people) ? {...previous.nf_people} : {};
+  let changed = false;
+  for (const field of fields) {
+    if (field.type !== 'people' || !Object.hasOwn(patch, field.key)) continue;
+    const ids = patch[field.key];
+    if (ids === null) delete shadow[field.key];
+    else if (Array.isArray(ids)) {
+      const users = ids.map(id => field.people!.find(user => user.id === id)!);
+      patch[field.key] = users.map(user => user.name);
+      shadow[field.key] = users;
+    }
+    changed = true;
+  }
+  if (changed) patch.nf_people = Object.keys(shadow).length ? shadow : null;
+}
+
 /** Shared by the desktop CLI bridge and the mobile assistant. No model or
  * network dependency; each accepted update is one compare-and-write operation. */
 export class RecordService {
   private pending: Promise<unknown> = Promise.resolve();
-  constructor(private app: App, private preferences: () => Record<string, unknown> = () => ({}), private enabled = () => true) {}
+  readonly relations: RecordRelations;
+  constructor(private app: App, private preferences: () => Record<string, unknown> = () => ({}), private enabled = () => true) {
+    this.relations = new RecordRelations(app, enabled);
+  }
+  queueWrite<T>(work: () => Promise<T>): Promise<T> {
+    const operation = this.pending.then(work); this.pending = operation.catch(() => undefined);
+    return operation;
+  }
 
   async handle(input: unknown): Promise<RecordResponse> {
     try {
@@ -45,6 +74,7 @@ export class RecordService {
           case 'schema': {const db = await this.database(input); return this.describe(db);}
           case 'query': {const db = await this.database(input); const query = typeof input.query === 'string' ? input.query.toLocaleLowerCase() : '';
             const records = db.records.filter(record => !query || this.title(record, db).toLocaleLowerCase().includes(query) || record.content.toLocaleLowerCase().includes(query));
+            records.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
             const offset = Number.isSafeInteger(input.offset) && Number(input.offset) >= 0 ? Number(input.offset) : 0;
             const limit = Number.isSafeInteger(input.limit) ? Math.max(1, Math.min(100, Number(input.limit))) : 30;
             return {total: records.length, offset, nextOffset: offset + limit < records.length ? offset + limit : null,
@@ -57,8 +87,7 @@ export class RecordService {
       };
       // Serialise writes from chat and CLI together. Reads remain independent.
       if (['create', 'update'].includes(String(input.action))) {
-        const operation = this.pending.then(run); this.pending = operation.catch(() => undefined);
-        return {ok: true, result: await operation};
+        return {ok: true, result: await this.queueWrite(run)};
       }
       return {ok: true, result: await run()};
     } catch (error) {
@@ -99,25 +128,52 @@ export class RecordService {
     const view = matches[0], filter = recordFilter([base.filters, view.filters]);
     if (filter.unsupported.length) throw new RecordError('unsupported_filter', '该视图包含暂不支持的筛选表达式，未执行操作', {filters: filter.unsupported});
     const records: Snapshot[] = [], candidates: Snapshot[] = [];
+    let calculations: Computations | undefined;
+    const checked = new Map<TFile, [number, number]>();
+    const remember = (note: TFile) => checked.set(note, [note.stat.mtime, note.stat.size]);
+    if (input.computed !== undefined && input.computed !== false) {
+      if (input.action !== 'read' && input.action !== 'query') throw new RecordError('invalid_computed', '实时核算仅用于 read/query');
+      const metadata = object(view.nebulaRecords) ? view.nebulaRecords : object(base.nebulaRecords) ? base.nebulaRecords : {};
+      const rules = recordRulesFile(this.app, file, metadata.folder ?? filter.scope.folder);
+      remember(rules); remember(file);
+      calculations = recordCalculations(this.app, rules, await this.app.vault.read(rules), input.computed);
+    }
+    const scoped = (note: TFile) => (!filter.scope.exactPath || note.path === filter.scope.exactPath) &&
+      (!filter.scope.folder || note.path.startsWith(filter.scope.folder + '/'));
+    const ruleMembers = new Set<string>();
     // Use fresh file contents, not possibly delayed frontmatter index entries.
     for (const note of this.app.vault.getMarkdownFiles()) {
-      try {safePath(note.path, '.md');} catch {continue;}
-      if (filter.scope.exactPath && note.path !== filter.scope.exactPath) continue;
-      const folder = filter.scope.folder;
-      if (folder && !note.path.startsWith(folder + '/')) continue;
+      const belongs = calculations?.inScope(note);
+      let candidate = scoped(note);
+      try {safePath(note.path, '.md');} catch {candidate = false;}
+      if (!candidate && !belongs) continue;
+      if (calculations) remember(note);
       const content = await this.app.vault.read(note), properties = noteSource(content).properties;
       const record = {path: note.path, file: note, properties, content};
-      candidates.push(record);
-      if (filter.test(record)) records.push(record);
+      if (belongs) {ruleMembers.add(note.path); calculations!.add(record);}
+      if (candidate) candidates.push(record);
+    }
+    if (calculations) {
+      if (await this.app.vault.read(file) !== source ||
+          [...checked].some(([note, [time, size]]) => this.app.vault.getFileByPath(note.path) !== note || note.stat.mtime !== time || note.stat.size !== size) ||
+          this.app.vault.getMarkdownFiles().some(note => calculations.inScope(note) && !ruleMembers.has(note.path)))
+        throw new RecordError('calculation_conflict', '读取期间工作区发生变化，请重试核算');
+    }
+    for (const record of candidates) {
+      if (Object.hasOwn(filter.scope.defaults, 'nf_source_collection') && record.properties.nf_source_collection !== filter.scope.defaults.nf_source_collection) continue;
+      if (filter.test(calculations?.filtered(record, filter.properties) ?? record)) records.push(record);
     }
     const settings = this.preferences(), options = object(settings.tagOptions) ? settings.tagOptions : {};
     const schema = recordSchema(base, view, records, filter, options, file.path);
-    return {file, source, base, view, filter, records, candidates, schema};
+    return {file, source, base, view, filter, records, candidates, schema, calculations};
   }
   private describe(db: Database) {
     return {database: db.file.path, view: db.view.name, count: db.records.length, ...db.schema,
       rules: {propertiesUseExactKeys: true, formulasAreReadOnly: true, createRequiresRequestId: true,
-        updateRequiresRevision: true, nullRemovesProperty: true, attachments: '使用已存在的库内附件链接，例如 [[Attachments/发票.png]]'}};
+        updateRequiresRevision: true, nullRemovesProperty: true,
+        liveComputed: '含 Notion 核算规则的数据库可在 read/query 指定 computed:true 或公式/汇总字段名数组，以当前笔记作只读核算；检查 computed.errors。',
+        people: '使用已授权人员的 ID 数组，见字段 people，回读 result.people 核对身份。',
+        attachments: '使用已存在的库内附件链接，例如 [[Attachments/发票.png]]'}};
   }
   private title(record: RecordData, db: Database): string {
     const value = db.schema.titleProperty ? record.properties[db.schema.titleProperty] : undefined;
@@ -129,8 +185,16 @@ export class RecordService {
   }
   private async result(record: Snapshot, db: Database, body: boolean) {
     const title = this.title(record, db);
+    const properties = Object.fromEntries(Object.entries(record.properties).filter(([key]) => !key.startsWith('nf_')));
+    const calculated = db.calculations?.result(record);
+    if (calculated) {
+      Object.assign(properties, calculated.values);
+      for (const key of Object.keys(calculated.errors)) delete properties[key];
+    }
     return {database: db.file.path, view: db.view.name, path: record.path, title,
-      properties: Object.fromEntries(Object.entries(record.properties).filter(([key]) => !key.startsWith('nf_'))),
+      properties, ...(calculated ? {computed: calculated} : {}),
+      ...(object(record.properties.nf_people) ? {people: record.properties.nf_people} : {}),
+      ...(object(record.properties[RELATION_PENDING]) ? {pendingRelations: record.properties[RELATION_PENDING].fields} : {}),
       revision: await revision(record.content), ...this.links(record.path, title),
       ...(body ? {body: record.content.slice(getFrontMatterInfo(record.content).contentStart)} : {})};
   }
@@ -139,17 +203,31 @@ export class RecordService {
     if (!record) throw new RecordError('record_not_found', '记录不存在或不属于指定视图', {path});
     return record;
   }
-  private checkLinks(properties: Record<string, unknown>, db: Database) {
+  private async checkLinks(properties: Record<string, unknown>, db: Database, sourcePath: string) {
     for (const [key, value] of Object.entries(properties)) {
       const field = db.schema.fields.find(field => field.key === key);
       if (!field || !['relation', 'attachment'].includes(field.type) || value === null) continue;
       const links: unknown[] = Array.isArray(value) ? value : [value];
+      const directed = field.type === 'relation' && !!(field.targetCollection || field.targetFolder);
+      const normalized: string[] = [];
       for (const link of links) {
         if (typeof link !== 'string') throw new RecordError('invalid_link', '链接须为字符串');
-        const target = String(link).slice(2, -2).split('|')[0].split('#')[0];
-        const file = this.app.vault.getFileByPath(target) ?? this.app.vault.getFileByPath(target + '.md') ?? this.app.metadataCache.getFirstLinkpathDest(target, db.file.path);
+        const [reference, ...label] = link.slice(2, -2).split('|');
+        if (directed && reference.includes('#')) throw new RecordError('invalid_link', '关联需要完整的页面链接');
+        const target = reference.split('#')[0];
+        const file = this.app.vault.getFileByPath(target) ?? this.app.vault.getFileByPath(target + '.md') ??
+          (directed ? null : this.app.metadataCache.getFirstLinkpathDest(target, sourcePath));
         if (!file || field.type === 'relation' && file.extension !== 'md') throw new RecordError('unresolved_link', `字段 ${key} 引用了不存在的文件`, {link});
+        if (directed) {
+          if (field.targetFolder && !file.path.startsWith(field.targetFolder + '/') ||
+              field.targetCollection && noteSource(await this.app.vault.read(file)).properties.nf_source_collection !== field.targetCollection)
+            throw new RecordError('wrong_relation_target', `字段 ${key} 的关联记录不在目标数据源中`, {link, targetCollection: field.targetCollection, targetFolder: field.targetFolder});
+          // Store a vault-relative target: moving between two identically named notes
+          // or between a live workspace and a backup must not redirect the link.
+          normalized.push(`[[${file.path.replace(/\.md$/, '')}${label.length ? '|' + label.join('|') : ''}]]`);
+        }
       }
+      if (directed) properties[key] = Array.isArray(value) ? normalized : normalized[0];
     }
   }
   private async unchanged(db: Database) {
@@ -166,6 +244,7 @@ export class RecordService {
     const retried = db.candidates.find(record => record.properties[REQUEST_ID] === requestId);
     if (retried) {
       if (retried.properties[REQUEST_HASH] !== signature) throw new RecordError('request_id_conflict', '相同 requestId 对应了不同内容');
+      await this.reconcile(db, retried, input.properties);
       return {...await this.result(retried, db, true), created: false, idempotent: true};
     }
     const properties = validateFields(input.properties ?? {}, db.schema.fields);
@@ -176,10 +255,13 @@ export class RecordService {
     }
     const duplicate = db.records.find(record => this.title(record, db).normalize('NFC') === title.normalize('NFC'));
     if (duplicate) throw new RecordError('duplicate_title', '该数据库已有同名记录，请更新已有记录或使用不同标题', await this.result(duplicate, db, false));
-    const combined: Record<string, unknown> = {...db.schema.defaults, ...properties, [REQUEST_ID]: requestId, [REQUEST_HASH]: signature};
-    for (const [key, value] of Object.entries(combined)) if (value === null) delete combined[key];
-    this.checkLinks(properties, db);
     const path = `${db.schema.folder ? db.schema.folder + '/' : ''}${filename(title)}.md`;
+    await this.checkLinks(properties, db, path);
+    applyPeople(properties, {}, db.schema.fields);
+    const combined: Record<string, unknown> = {...db.schema.defaults, ...properties, [REQUEST_ID]: requestId, [REQUEST_HASH]: signature};
+    const dual = dualFields(db.schema.fields, Object.keys(properties));
+    if (dual.length) combined[RELATION_PENDING] = {request:signature, fields:dual.map(field => field.key)};
+    for (const [key, value] of Object.entries(combined)) if (value === null) delete combined[key];
     if (this.app.vault.getAbstractFileByPath(path)) throw new RecordError('path_exists', '文件路径已存在，未覆盖', {path});
     if (!db.filter.test({path, properties: combined})) throw new RecordError('filter_mismatch', '新记录不满足目标视图的筛选条件', {filters: [db.base.filters, db.view.filters], defaults: db.schema.defaults});
     await this.unchanged(db);
@@ -187,17 +269,43 @@ export class RecordService {
     if (folder && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
     if (folder && !(this.app.vault.getAbstractFileByPath(folder) instanceof TFolder)) throw new RecordError('invalid_folder', '记录目录不可用');
     const content = serialize(combined, body), file = await this.app.vault.create(path, content);
-    return {...await this.result({file, path, content, properties: combined}, db, true), created: true};
+    const record = {file, path, content, properties: combined};
+    await this.reconcile(db, record, input.properties);
+    return {...await this.result(record, db, true), created: true};
+  }
+  private async reconcile(db: Database, source: Snapshot, patch: unknown) {
+    const fields = dualFields(db.schema.fields, object(patch) ? Object.keys(patch) : []);
+    if (!fields.length) return;
+    await this.relations.sync(source.file, fields, this.title(source, db));
+    source.content = await this.app.vault.read(source.file);
+    source.properties = noteSource(source.content).properties;
   }
   private async update(input: Record<string, unknown>) {
-    const db = await this.database(input), target = this.target(db, input.path);
+    const db = await this.database(input);
     const expected = scalarText(input.expectedRevision, 'expectedRevision', 64);
+    const dual = dualFields(db.schema.fields, object(input.properties) ? Object.keys(input.properties) : []);
+    const signature = dual.length ? await revision(canonical({database:db.file.path, view:db.view.name,
+      path:input.path, expected, properties:input.properties, body:input.body, append:input.append})) : undefined;
+    const saved = signature && db.candidates.find(row => row.path === input.path && row.properties[RELATION_UPDATE] === signature);
+    if (saved) {
+      await this.reconcile(db, saved, input.properties);
+      return {...await this.result(saved, db, true), updated:false, idempotent:true, matchesView:db.filter.test(saved)};
+    }
+    const target = this.target(db, input.path);
+    if (signature && object(target.properties[RELATION_PENDING]))
+      throw new RecordError('relation_sync_pending', '请先重试上次关联写入，或在源记录执行「重新同步当前记录的双向关联」', {path:target.path});
     if (await revision(target.content) !== expected) throw new RecordError('revision_conflict', '页面已改变，请重新读取后再更新', await this.result(target, db, true));
-    const patch = validateFields(input.properties ?? {}, db.schema.fields); this.checkLinks(patch, db);
+    const patch = validateFields(input.properties ?? {}, db.schema.fields);
+    await this.checkLinks(patch, db, target.path);
+    applyPeople(patch, target.properties, db.schema.fields);
     if (input.body !== undefined && input.append !== undefined) throw new RecordError('invalid_body', 'body 与 append 不能同时指定');
     for (const key of ['body', 'append']) if (input[key] !== undefined && (typeof input[key] !== 'string' || input[key].length > MAX_BODY))
       throw new RecordError('invalid_body', `${key} 必须是正文字符串`);
     const properties = {...target.properties};
+    if (signature) {
+      properties[RELATION_UPDATE] = signature;
+      properties[RELATION_PENDING] = {request:signature, fields:dual.map(field => field.key)};
+    }
     for (const [key, value] of Object.entries(patch)) {if (value === null) delete properties[key]; else properties[key] = value;}
     const info = getFrontMatterInfo(target.content), currentBody = target.content.slice(info.contentStart);
     const body = typeof input.body === 'string' ? input.body : typeof input.append === 'string' && input.append ?
@@ -210,7 +318,9 @@ export class RecordService {
       if (current !== target.content || !this.enabled()) throw new RecordError('revision_conflict', '写入前页面发生变化，未覆盖');
       return next;
     });
-    return {...await this.result({...target, content: next, properties}, db, true), updated: next !== target.content,
+    const record = {...target, content:next, properties};
+    await this.reconcile(db, record, input.properties);
+    return {...await this.result(record, db, true), updated: next !== target.content,
       matchesView: db.filter.test({path: target.path, properties})};
   }
 

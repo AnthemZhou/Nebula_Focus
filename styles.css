@@ -219,6 +219,17 @@ body.bui-enabled .bases-toolbar .text-icon-button {
 body.bui-enabled .bases-toolbar .bases-toolbar-views-menu .text-icon-button {
   font-weight: var(--font-normal);
 }
+/* Bases marks the displayed view with mod-active. Keyboard and pointer
+   navigation move the separate suggestion highlight between rows. */
+body.bui-enabled .bases-views-page [data-group="views"] .bases-toolbar-menu-item {
+  color: var(--text-muted);
+  --icon-color: var(--text-muted);
+}
+body.bui-enabled .bases-views-page [data-group="views"] .bases-toolbar-menu-item.mod-active {
+  color: var(--text-normal);
+  --icon-color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
 body.bui-enabled .bases-header:has(~ .bui-ideas-base) .bases-toolbar-views-menu .text-icon-button {
   font-size: var(--font-ui-medium);
 }
@@ -498,10 +509,11 @@ body.bui-enabled .bui-unavailable-cell > .bui-unavailable-value { position: abso
 .nf-native-finance-total-value { margin: 0; font-variant-numeric: tabular-nums; font-weight: var(--font-medium); white-space: nowrap; }
 .nf-native-finance-total-value.net { color: var(--text-accent); }
 .nf-native-finance-exclusions { margin-top: 4px; color: var(--text-muted); }
+body.bui-enabled .bui-imported-note .callout[data-callout="note"] { background: transparent; }
 /* A financial table is a page section, not a large blue notification. Scope
-   this to database-containing info callouts, including lazy collapsed embeds;
+   this to database-containing note and info callouts, including lazy collapsed embeds;
    ordinary notes and warnings stay native. */
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) {
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) {
   background: transparent;
   border: 0;
   border-top: 1px solid var(--bui-border);
@@ -510,7 +522,7 @@ body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language
   box-shadow: none;
   mix-blend-mode: normal;
 }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-title {
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-title {
   color: var(--text-normal);
   background: transparent;
   padding: 0;
@@ -518,19 +530,19 @@ body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language
   gap: 8px;
   font-weight: var(--font-medium);
 }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-title :is(.callout-icon, .callout-fold) { color: var(--text-muted); }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-title .svg-icon { color: var(--text-muted); }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-content {
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-title :is(.callout-icon, .callout-fold) { color: var(--text-muted); }
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-title .svg-icon { color: var(--text-muted); }
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-content {
   padding: 0;
   background: transparent;
 }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-content > p:not(:has(.bases-embed)) {
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-content > p:not(:has(.bases-embed)) {
   margin-block: 8px 12px;
   color: var(--text-muted);
   font: var(--font-ui-medium) / 1.5 var(--font-interface);
 }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) > .callout-content > p:has(.bases-embed) { margin-block: 0; }
-body.bui-enabled .callout[data-callout="info"]:has(.bases-embed, .block-language-base) .bases-embed { margin-block: 0 8px; }
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) > .callout-content > p:has(.bases-embed) { margin-block: 0; }
+body.bui-enabled .callout:is([data-callout="info"], [data-callout="note"]):has(.bases-embed, .block-language-base, .internal-embed[src*=".base"]) .bases-embed { margin-block: 0 8px; }
 body.bui-enabled .bui-ideas-base .bases-td:is([data-property="formula.想法"], .bui-title-column) .bases-table-cell {
   line-height: var(--line-height-tight, 1.3);
   padding-block: 6px;
@@ -678,8 +690,7 @@ body.bui-enabled .bui-ideas-base .bases-td:is([data-property="note.文件和媒�
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Unclassified link lists may wrap as ordinary text. Actual tag/relation
-   columns share the complete-label minimum width and stay on one line. */
+/* Unclassified link lists wrap as ordinary text. */
 body.bui-enabled .bui-ideas-auto .bases-td:not(.bui-attachment-column):not(.bui-tag-column):not(.bui-relation-column) .multi-select-pill:has(.internal-link) { max-width: 100%; }
 body.bui-enabled .bui-ideas-auto .bases-td:not(.bui-attachment-column):not(.bui-tag-column):not(.bui-relation-column) .multi-select-pill-content.internal-link {
   max-width: 100%;
@@ -1023,7 +1034,7 @@ body.bui-enabled .bui-idea-title-cell .bui-idea-title-editing {
   outline: 0;
   box-shadow: none;
 }
-body.bui-enabled .bui-ideas-base[data-bui-wrap="false"] .bui-idea-title:not(.bui-idea-title-editing) {
+body.bui-enabled .bui-ideas-base[data-bui-wrap="false"] .bases-td:not([data-bui-cell-wrap="true"]) .bui-idea-title:not(.bui-idea-title-editing) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1050,9 +1061,7 @@ body.bui-enabled .bui-row-action-shade:dir(rtl) {
   background: linear-gradient(to left, transparent, var(--background-primary) 18px);
 }
 body.bui-enabled .bui-row-actions-cell:hover > .bui-row-action-shade,
-body.bui-enabled .bui-row-actions-cell:has(> .bui-row-menu-button:focus-visible) > .bui-row-action-shade,
-body.bui-enabled:is(.is-mobile, .bui-touch) .bui-row-actions-cell > .bui-row-action-shade { opacity: 1; }
-body.bui-enabled:is(.is-mobile, .bui-touch) .bui-row-actions-cell > .bui-row-action-shade { width: 62px; }
+body.bui-enabled .bui-row-actions-cell:has(> .bui-row-menu-button:focus-visible) > .bui-row-action-shade { opacity: 1; }
 body.bui-enabled .bui-row-actions-cell:hover > .bui-row-menu-button,
 body.bui-enabled .bui-row-actions-cell > .bui-row-menu-button:focus-visible {
   opacity: 1; pointer-events: auto;
@@ -1061,10 +1070,15 @@ body.bui-enabled .bui-row-actions-cell > .bui-row-menu-button:hover {color: var(
 body.bui-enabled .bui-row-actions-cell > .bui-row-menu-button:focus-visible {
   outline: 2px solid var(--interactive-accent); outline-offset: -2px;
 }
-/* Touch has no hover: retain a reachable quiet action in the first line. Its
-   overlay and 44px tap target do not consume title width or increase height. */
+/* Touch menus are always visible. Give the renderer and the action separate
+   space so multiline values wrap and the native grid lines stay visible. */
+body.bui-enabled:is(.is-mobile, .bui-touch) .bui-row-actions-cell > .bui-row-action-shade { display: none; }
+body.bui-enabled:is(.is-mobile, .bui-touch) .bui-row-actions-cell > .bases-table-cell {
+  max-width: calc(100% - var(--bui-touch-target));
+}
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-row-actions-cell > button.bui-row-menu-button {
-  width: 44px; height: 44px; inset-inline-end: 0; top: 0; padding: 12px;
+  width: var(--bui-touch-target); height: var(--bui-touch-target); inset-inline-end: 0; top: 50%; transform: translateY(-50%); padding: 12px;
+  background: transparent;
   opacity: 1; pointer-events: auto; color: var(--text-faint);
 }
 
@@ -1223,7 +1237,9 @@ body.bui-enabled.is-mobile .workspace-drawer.mod-left:not(.is-pinned) {
 }
 body.bui-enabled.is-mobile .bui-page-sidebar {
   --nav-item-size: var(--bui-mobile-font-size);
-  --nav-item-padding: 10px 8px 10px 24px;
+  --bui-sidebar-row-height: 35px;
+  --nav-item-padding: 4px 8px 4px 24px;
+  --nav-item-margin-bottom: 0px;
   --nav-item-radius: 10px;
   line-height: 1.5;
 }
@@ -1384,29 +1400,33 @@ body.bui-enabled:is(.is-mobile, .bui-touch) .bui-add {
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-group-heading h3 { overflow-wrap: anywhere; min-width: 0; }
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-group-heading { gap: 4px; }
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-count { flex-shrink: 0; }
+body.bui-enabled:is(.is-mobile, .bui-touch) .bases-table-cell.bui-idea-title-cell {
+  padding-inline-start: var(--size-4-2);
+}
+body.bui-enabled:is(.is-mobile, .bui-touch) .bases-table-container .bases-td > .bases-table-cell {
+  align-items: center;
+}
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-idea-title-cell .bui-idea-page-button {
-  top: 0;
+  top: 50%; transform: translateY(-50%); left: auto; inset-inline-start: 0;
+  --icon-size: var(--icon-xs);
   height: max(var(--bui-touch-target), calc(1lh + 12px));
   min-width: var(--bui-touch-target);
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  padding-inline-end: 4px;
+  justify-content: flex-start;
+  padding-inline-start: var(--size-4-2);
   touch-action: manipulation;
 }
-body.bui-enabled:is(.is-mobile, .bui-touch) .bui-idea-title-cell .bui-idea-page-button { left: 0; }
-/* This selector also styles native measurement clones, which have no custom
-   buttons yet, and the same link while contenteditable. Balance the spare
-   space inside the first-line tap target instead of centering against the
-   whole row: long titles and rows expanded by tags remain top-aligned. */
+/* Match the header icon and gap in live titles and in native height probes.
+   Taps on the leading icon and the adjacent title both open the same page. */
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-ideas-base .bases-td:is([data-property="formula.想法"], .bui-title-column) .internal-link,
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-idea-title-cell .bui-idea-title {
   box-sizing: border-box;
   min-height: calc(var(--bui-touch-target) - 12px);
+  display: block;
+  align-content: center;
   padding-block: 0;
-  /* The native title cell already supplies 8px. The text starts exactly
-     after the 44px icon target, with no second unused 8px gutter. */
-  padding-inline-start: calc(var(--bui-touch-target) - 8px);
+  padding-inline-start: calc(var(--icon-xs) + var(--size-4-1));
   padding-inline-end: 0;
 }
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-ideas-base .multi-select-pill .multi-select-pill-remove-button { opacity: 1; }
@@ -1414,10 +1434,10 @@ body.bui-enabled:is(.is-mobile, .bui-touch) .bui-ideas-base .multi-select-pill .
    only for cells that passed its live renderer/value guards; fallbacks retain it. */
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-tag-picker-cell .multi-select-container {
   align-items: center;
-  align-content: flex-start;
+  align-content: center;
   justify-content: flex-start;
   gap: 4px 6px;
-  padding: 5px 8px 6px;
+  padding: 5px 8px;
 }
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-tag-picker-cell .multi-select-pill {
   flex: 0 0 auto;
@@ -1428,11 +1448,14 @@ body.bui-enabled:is(.is-mobile, .bui-touch) .bui-tag-picker-cell .multi-select-p
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-tag-picker-cell .multi-select-pill-content {
   margin: 0;
 }
+.bases-table-header-icon > .bui-tag-header-glyph { display: contents; }
+.bases-table-header-icon > .bui-tag-header-glyph ~ svg { display: none; }
+
 body.bui-enabled .bui-tag-picker-cell .multi-select-pill-remove-button {
   display: none;
 }
 body.bui-enabled:is(.is-mobile, .bui-touch) .bui-tag-picker-cell .metadata-input-longtext.bui-native-tag:not(:focus) {
-  margin-block: 5px 6px;
+  margin-block: 5px;
 }
 /* 40px option rows remain easy to tap without a 44px grip plus additional
    row padding inflating every choice. Chip text keeps the user's body size. */
@@ -1636,13 +1659,21 @@ body.bui-enabled .bui-page-sidebar button.bui-pages-reminders.is-active {backgro
 body.bui-enabled .bui-page-sidebar button.bui-pages-reminders:focus-visible {outline: 2px solid var(--interactive-accent); outline-offset: -2px;}
 body.bui-enabled.is-mobile .bui-pages-toolbar {gap: 4px; padding-bottom: 10px;}
 body.bui-enabled.is-mobile .bui-pages-toolbar button.bui-pages-icon-button {width: 36px; height: 44px;}
-body.bui-enabled.is-mobile .bui-page-sidebar button.bui-pages-reminders {min-height: 44px;}
+body.bui-enabled.is-mobile .bui-page-sidebar :is(.bui-page-row, .bui-page-favorite-open, button.bui-pages-reminders) {
+  min-height: var(--bui-sidebar-row-height);
+}
+body.bui-enabled.is-mobile .bui-page-sidebar :is(.bui-page-favorite, .bui-page-actions) > button.bui-pages-icon-button {
+  height: var(--bui-sidebar-row-height);
+}
+body.bui-enabled.is-mobile .bui-pages-favorites:not(:empty) {padding-bottom: 4px; margin-bottom: 7px;}
+body.bui-enabled.is-mobile .bui-pages-group + .bui-pages-group {margin-top: 11px;}
+body.bui-enabled.is-mobile .bui-page-sidebar .bui-pages-section {min-height: 30px; padding-block: 3px;}
 body.bui-enabled.is-mobile .bui-pages-toolbar .bui-pages-search {min-height: 44px; padding-inline: 10px;}
 body.bui-enabled .bui-pages-section {min-height: 34px; padding-block: 7px; font-weight: 400;}
 body.bui-enabled:not(.is-mobile) .bui-pages-section {min-height: 28px; padding-block: 4px;}
 body.bui-enabled:not(.is-mobile) .bui-pages-group + .bui-pages-group {margin-top: 10px;}
 .bui-page-row {
-  position: relative; display: flex; align-items: center; gap: 5px; min-height: 0;
+  position: relative; display: flex; align-items: center; gap: 6px; min-height: 0;
   padding: var(--nav-item-padding, 4px 8px 4px 24px); margin: 0 0 var(--nav-item-margin-bottom, 2px);
   margin-inline-start: calc(var(--page-depth, 0) * var(--nav-item-indentation, 16px));
   color: var(--nav-item-color, var(--text-muted)); border-radius: var(--nav-item-radius, var(--radius-s));
@@ -1655,9 +1686,9 @@ body.bui-enabled:not(.is-mobile) .bui-pages-group + .bui-pages-group {margin-top
 }
 .bui-page-row.is-active {background: var(--nav-item-background-active, var(--background-modifier-hover)); color: var(--nav-item-color-active, var(--text-normal)); font-weight: var(--nav-item-weight-active, var(--nav-item-weight, 400));}
 .bui-page-row:focus-visible {outline: 2px solid var(--interactive-accent); outline-offset: -2px;}
-.bui-page-icon {display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 20px; flex-shrink: 0; color: var(--text-faint);}
+.bui-page-icon {display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 20px; flex-shrink: 0; color: var(--text-muted); pointer-events: none;}
 .bui-page-icon svg {width: 16px; height: 16px; stroke-width: 1.6px;}
-.bui-page-row.is-active .bui-page-icon {color: var(--text-muted);}
+.bui-page-row.is-active .bui-page-icon, .bui-page-favorite.is-active .bui-page-icon {color: inherit;}
 .bui-page-title {
   display: block; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
   line-height: inherit; letter-spacing: inherit; text-align: start;
@@ -1693,7 +1724,7 @@ body.bui-enabled:not(.is-mobile) .bui-pages-group + .bui-pages-group {margin-top
 .bui-page-favorite:has(:focus-visible) {background: var(--nav-item-background-hover, var(--background-modifier-hover));}
 .bui-page-favorite.is-active {background: var(--nav-item-background-active, var(--background-modifier-hover));}
 .bui-page-sidebar .bui-page-favorite-open {
-  display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; padding: var(--nav-item-padding, 4px 8px 4px 24px); height: auto;
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; padding: var(--nav-item-padding, 4px 8px 4px 24px); height: auto;
   box-shadow: none; background: transparent; border: 0; color: var(--nav-item-color, var(--text-muted)); text-align: left;
   font-weight: var(--nav-item-weight, 400); font-size: var(--nav-item-size, var(--font-ui-small));
   line-height: var(--line-height-tight); letter-spacing: var(--nav-item-letter-spacing, normal);
@@ -1760,7 +1791,7 @@ body.bui-enabled.is-mobile .bui-pages-mobile-footer button.bui-pages-create {
   flex: 0 1 auto; margin: 0; white-space: nowrap;
 }
 body.bui-enabled.is-mobile .bui-pages-create svg {width: 20px; height: 20px;}
-body.bui-enabled.is-mobile .bui-page-sidebar button.bui-page-disclosure {left: 4px; width: 18px; min-height: 40px;}
+body.bui-enabled.is-mobile .bui-page-sidebar button.bui-page-disclosure {left: 4px; width: 18px; height: var(--bui-sidebar-row-height);}
 /* Only the custom page drawer hides the native view switcher. All search
    modes now stay in a temporary picker without replacing this drawer. */
 body.bui-enabled.is-mobile .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-tab-options {display: none;}
@@ -2488,10 +2519,20 @@ body.bui-enabled:is(.is-mobile, .bui-touch) .view-content.nf-reminders {
   padding: 20px 16px 32px; font-size: var(--bui-mobile-font-size);
 }
 body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminders button {min-height: 44px;}
-body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-section > summary {min-height: 44px;}
+body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-section > summary {
+  min-height: 44px; align-items: center; align-content: center; flex-wrap: wrap; gap: 2px 8px;
+}
+body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-section > summary::before {
+  inset-inline-start: 6px; width: 14px; height: 14px; border: 0;
+  background: var(--text-muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 4l4 4-4 4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  transform: translateY(-50%);
+}
+body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-section[open] > summary::before {
+  transform: translateY(-50%) rotate(90deg);
+}
 body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-database-header button {width: 44px;}
 body.bui-enabled:is(.is-mobile, .bui-touch) button.nf-reminder-row {padding-block: 8px;}
-body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-section > summary {flex-wrap: wrap; gap: 4px 10px;}
 body.bui-enabled:is(.is-mobile, .bui-touch) .nf-reminder-base .bases-header {min-height: 44px;}
 
 /* Compact overview spacing; retain native page rhythm and touch area size. */
@@ -2506,7 +2547,7 @@ body.bui-enabled.is-mobile .nf-reminders-description {
   margin-bottom: 12px;
   line-height: 1.5;
 }
-body.bui-enabled.is-mobile .nf-reminders-list {gap: 12px;}
+body.bui-enabled.is-mobile .nf-reminders-list {gap: 2px;}
 body.bui-enabled.is-mobile .nf-reminder-section > summary {
   min-height: 44px;
   padding-block: 4px;
@@ -2516,11 +2557,11 @@ body.bui-enabled.is-mobile .nf-reminder-section[open] > summary {
 }
 body.bui-enabled.is-mobile button.nf-reminder-row {
   min-height: 44px;
-  padding-block: 6px;
+  padding-block: 4px;
 }
 body.bui-enabled.is-mobile .nf-reminder-databases {
-  gap: 16px;
-  margin-top: 16px;
+  gap: 12px;
+  margin-top: 6px;
 }
 body.bui-enabled.is-mobile .nf-reminder-databases:empty {margin: 0;}
 body.bui-enabled.is-mobile .nf-reminder-database-header {
@@ -2967,8 +3008,15 @@ body.bui-enabled.is-phone:has(.workspace:is(.is-left-sidedock-open, .is-right-si
 .bui-ai-dock-menu > hr {margin: 4px 8px; border: 0; border-top: 1px solid var(--background-modifier-border);}
 
 body.bui-enabled .bui-notion-frozen .bui-notion-frozen-cell {
+  position: sticky;
+  flex: none;
   z-index: 1;
   background-color: var(--background-primary);
+}
+body.bui-enabled .bui-notion-frozen .bases-td.bui-notion-frozen-cell {
+  border-inline-end: 1px solid var(--bases-table-border-color, var(--background-modifier-border));
+  border-block-end: 1px solid var(--bases-table-border-color, var(--background-modifier-border));
+  box-sizing: border-box;
 }
 body.bui-enabled .bui-notion-frozen .bases-thead .bui-notion-frozen-cell {
   background: linear-gradient(var(--bases-table-header-background), var(--bases-table-header-background)), var(--background-primary);
@@ -2979,3 +3027,212 @@ body.bui-enabled .bui-notion-frozen :is(.bases-table-footer, .bases-table-group-
 body.bui-enabled .bui-notion-frozen :is(.bases-table-selection, .bases-table-active-cell) {
   z-index: 2;
 }
+
+
+body.bui-enabled .metadata-container:has(.bui-low-priority):not(.bui-show-aux):not(:has(.metadata-property:not(.bui-low-priority))) :is(.metadata-properties-heading,.metadata-add-button) { display: none; }
+
+body.bui-enabled .bases-td.bui-relation-property .multi-select-pill.bui-relation-pill,
+body.bui-enabled .bases-td.bui-relation-property .bui-relation-link {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+body.bui-enabled .bui-ideas-auto .bases-td.bui-relation-property .bui-relation-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body.bui-enabled .bases-view:not(.bui-ideas-auto) .bases-td.bui-relation-property .bui-relation-link,
+body.bui-enabled .bases-view[data-bui-wrap="false"] .bases-td.bui-relation-property:not([data-bui-cell-wrap="true"]) .bui-relation-link {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+body.bui-enabled .bases-view:is(:not(.bui-ideas-auto),[data-bui-wrap="false"]) .bases-td.bui-relation-property:not([data-bui-cell-wrap="true"]):not(:focus-within) .bases-table-cell {
+  mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+}
+
+/* Live rows and offscreen height probes carry the same per-column preference. */
+body.bui-enabled .bases-td[data-bui-cell-wrap="true"] :is(.bases-table-cell, .metadata-input-longtext, .bui-idea-title, .bui-relation-link) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+body.bui-enabled .bases-td[data-bui-cell-wrap="false"] :is(.bases-table-cell, .multi-select-container,
+  .metadata-input-longtext:not(:focus), .internal-link:not(.bui-idea-title-editing), .external-link,
+  .multi-select-pill-content, .bui-relation-link, .bui-formula-trigger) {
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.bui-enabled .bases-td[data-bui-cell-wrap="false"] :is(.multi-select-container, .bui-datetime-controls) { flex-wrap: nowrap; }
+body.bui-enabled .bui-live-rule-table td[data-bui-cell-wrap="false"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.bui-enabled .bui-live-rule-table td[data-bui-cell-wrap="true"]:not(.is-numeric) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the scrollport within its pane. Only the grid owns intrinsic width. */
+.bases-view[data-view-type="nebula-rule-table"] {
+  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.bases-view .bui-live-rule-table {
+  width: max-content;
+  max-width: none;
+  table-layout: auto;
+  border-collapse: collapse;
+  margin: 0;
+  background: var(--background-primary);
+  font-size: var(--bases-table-font-size);
+}
+.bases-view[data-view-type="nebula-rule-table"] .bui-live-rule-table thead th { min-width: var(--bui-rule-width); white-space: nowrap; }
+.bui-live-rule-table td a { display: inline-block; max-width: var(--bui-rule-title-width, 240px); overflow-wrap: anywhere; }
+.bases-view .bui-live-rule-table td.is-numeric { white-space: nowrap; word-break: normal; }
+button.bui-formula-trigger:not(.clickable-icon) {
+  display: block; width: 100%; height: auto; min-height: 0; padding: 0;
+  color: inherit; font: inherit; white-space: inherit; text-align: inherit;
+  background: transparent; border: 0; box-shadow: none; cursor: pointer;
+}
+.bui-live-rule-table .bui-formula-trigger:hover { color: var(--text-accent); }
+.bui-live-rule-table :is(th, td):has(> .bui-formula-trigger) { position: relative; }
+.bui-live-rule-table .bui-formula-trigger::after { content: ''; position: absolute; inset: 0; }
+.bui-formula-symbol { margin-inline-end: .4em; color: var(--text-muted); }
+.bui-formula-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 4px 12px; }
+.bui-formula-toolbar select {
+  flex: 0 1 auto; width: 8em; min-width: min(8em,100%); max-width: 100%;
+  margin: 0; padding-inline-start: 10px;
+}
+.bui-formula-code {
+  position: relative; margin-bottom: 12px; overflow: hidden;
+  border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+}
+.bui-formula-code:focus-within { border-color: var(--interactive-accent); }
+.bui-formula-editor .bui-formula-code :is(textarea,.bui-formula-highlight) {
+  box-sizing: border-box; width: 100%; padding: 10px 12px; margin: 0;
+  font: var(--font-ui-small)/1.6 var(--font-monospace); letter-spacing: normal;
+  tab-size: 4; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal;
+  border: 0; box-shadow: none; background: transparent; overflow-y: auto; scrollbar-gutter: stable;
+}
+.bui-formula-code .bui-formula-highlight {
+  position: absolute; inset: 0; pointer-events: none; user-select: none; color: var(--text-normal);
+}
+.bui-formula-editor .bui-formula-code textarea {
+  position: relative; display: block; min-height: 6em; height: clamp(8em, 23vh, 16em);
+  resize: vertical; color: transparent; caret-color: var(--text-normal);
+}
+.bui-formula-code textarea::selection { background-color: var(--text-selection); }
+.bui-syntax-function { color: var(--code-function, var(--color-blue)); }
+.bui-syntax-field { color: var(--code-property, var(--color-cyan)); }
+.bui-syntax-string { color: var(--code-string, var(--color-green)); }
+.bui-syntax-number, .bui-syntax-literal { color: var(--code-value, var(--color-orange)); }
+.bui-syntax-operator { color: var(--code-keyword, var(--color-purple)); }
+.bui-syntax-variable { color: var(--text-normal); }
+.bui-syntax-punctuation { color: var(--text-muted); }
+@media (forced-colors: active) {
+  .bui-formula-highlight { visibility: hidden; }
+  .bui-formula-editor .bui-formula-code textarea { color: CanvasText; caret-color: CanvasText; }
+}
+.bui-formula-editor .bui-formula-preview { display: block; margin-block: 12px; overflow-wrap: anywhere; }
+.bui-formula-editor .is-error { color: var(--text-error); }
+.bui-live-rule-table :is(th,td) { padding:6px 10px; border:1px solid var(--background-modifier-border); text-align:start; vertical-align:top; }
+.bui-live-rule-table th { font-weight:var(--font-medium); color:var(--text-muted); }
+.bui-live-rule-table .is-numeric { text-align:end; font-variant-numeric:tabular-nums; }
+
+/* Imported toggle blocks are section labels. Keep the compact rhythm when
+   Markdown virtualization replaces their contents. */
+body.bui-enabled .bui-imported-note .markdown-preview-view .metadata-container { margin-block-end: 6px; }
+body.bui-enabled .bui-imported-note .markdown-preview-section > .el-div > .callout.is-collapsible {
+  margin-block: 3px; padding-block: 4px;
+}
+body.bui-enabled .bui-imported-note .markdown-preview-section > :is(.el-h2,.el-h3) > :is(h2,h3) { margin-block: 10px 4px; }
+body.bui-enabled .bui-imported-note .markdown-preview-section > :is(.el-h2,.el-h3) + .el-p > p { margin-block-start: 4px; }
+body.bui-enabled .bases-table-cell:has(> .bui-native-formula) > :not(.bui-native-formula) { display: none; }
+body.bui-enabled .bases-table-cell .bui-native-formula {
+  box-sizing: border-box; padding: 5px 8px 7px;
+  white-space: inherit; overflow-wrap: anywhere; text-align: inherit; line-height: inherit;
+}
+body.bui-enabled .bases-table-cell .bui-native-formula > span:only-child[class*="_background"] {
+  display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 0;
+  vertical-align: top; line-height: var(--line-height-tight, 1.3);
+}
+body.bui-enabled .bases-table-cell:has(> .bui-calendar-day) > :is(.metadata-input-longtext,input[type=datetime-local]) { display: none; }
+body.bui-enabled .bases-table-cell:has(> .bui-datetime-controls) > :not(.bui-datetime-controls) { display: none; }
+.bases-table-cell > .bui-datetime-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding-inline: 6px; }
+.bases-table-cell > .bui-datetime-controls input { width: auto; max-width: 100%; min-width: 0; font: inherit; color: inherit; background: transparent; border: 0; box-shadow: none; }
+.bases-table-cell .bui-native-rollup { display: block; }
+body.bui-enabled .suggestion-container.mod-property-value .suggestion-note[hidden] { display: none; }
+.bui-native-formula:focus-visible, .bui-formula-trigger:focus-visible { outline: 1px solid var(--interactive-accent); }
+.bui-notion-b { font-weight: bold; }
+.bui-notion-i { font-style: italic; }
+.bui-notion-u { text-decoration: underline; }
+.bui-notion-s { text-decoration: line-through; }
+.bui-notion-u.bui-notion-s { text-decoration: underline line-through; }
+.bui-notion-c { font-family: var(--font-monospace); }
+.bui-notion-gray, .markdown-rendered span[color="gray"], .cm-content span[color="gray"] { color: var(--text-muted); }
+.bui-notion-gray_background, .markdown-rendered span[color="gray_bg"], .cm-content span[color="gray_bg"] { background-color: color-mix(in srgb, var(--text-muted) 24%, transparent); }
+.bui-notion-brown, .markdown-rendered span[color="brown"], .cm-content span[color="brown"] { color: light-dark(#875b45, #bc967f); }
+.bui-notion-brown_background, .markdown-rendered span[color="brown_bg"], .cm-content span[color="brown_bg"] { background-color: color-mix(in srgb, light-dark(#875b45, #bc967f) 24%, transparent); }
+.bui-notion-orange, .markdown-rendered span[color="orange"], .cm-content span[color="orange"] { color: var(--color-orange); }
+.bui-notion-orange_background, .markdown-rendered span[color="orange_bg"], .cm-content span[color="orange_bg"] { background-color: color-mix(in srgb, var(--color-orange) 24%, transparent); }
+.bui-notion-yellow, .markdown-rendered span[color="yellow"], .cm-content span[color="yellow"] { color: light-dark(#906500, #d8a23c); }
+.bui-notion-yellow_background, .markdown-rendered span[color="yellow_bg"], .cm-content span[color="yellow_bg"] { background-color: color-mix(in srgb, light-dark(#906500, #d8a23c) 24%, transparent); }
+.bui-notion-green, .markdown-rendered span[color="green"], .cm-content span[color="green"] { color: light-dark(#27734e, #73bc92); }
+.bui-notion-green_background, .markdown-rendered span[color="green_bg"], .cm-content span[color="green_bg"] { background-color: color-mix(in srgb, light-dark(#27734e, #73bc92) 24%, transparent); }
+.bui-notion-blue, .markdown-rendered span[color="blue"], .cm-content span[color="blue"] { color: var(--color-blue); }
+.bui-notion-blue_background, .markdown-rendered span[color="blue_bg"], .cm-content span[color="blue_bg"] { background-color: color-mix(in srgb, var(--color-blue) 24%, transparent); }
+.bui-notion-purple, .markdown-rendered span[color="purple"], .cm-content span[color="purple"] { color: var(--color-purple); }
+.bui-notion-purple_background, .markdown-rendered span[color="purple_bg"], .cm-content span[color="purple_bg"] { background-color: color-mix(in srgb, var(--color-purple) 24%, transparent); }
+.bui-notion-pink, .markdown-rendered span[color="pink"], .cm-content span[color="pink"] { color: var(--color-pink); }
+.bui-notion-pink_background, .markdown-rendered span[color="pink_bg"], .cm-content span[color="pink_bg"] { background-color: color-mix(in srgb, var(--color-pink) 24%, transparent); }
+.bui-notion-red, .markdown-rendered span[color="red"], .cm-content span[color="red"] { color: var(--color-red); }
+.bui-notion-red_background, .markdown-rendered span[color="red_bg"], .cm-content span[color="red_bg"] { background-color: color-mix(in srgb, var(--color-red) 24%, transparent); }
+
+.bui-text-color-choice { display: flex; align-items: center; justify-content: space-between; margin-block: 12px; }
+
+/* Only the app settings gear receives the optical material. The original
+   button handles focus, input and hit testing on both platforms. */
+.bui-glass-filters {position: absolute; pointer-events: none; overflow: hidden;}
+body.bui-enabled[data-bui-glass-settings] {
+  --bui-settings-rim: var(--bui-glass-rim-light);
+  --bui-settings-fill: color-mix(in srgb, var(--background-primary) 60%, transparent);
+  --bui-settings-shadow: 0 2px 9px rgb(0 0 0 / 9%), inset 0 0 0 1px rgb(0 0 0 / 8%);
+}
+body.bui-enabled.theme-dark[data-bui-glass-settings] {
+  --bui-settings-rim: var(--bui-glass-rim-dark);
+  --bui-settings-fill: color-mix(in srgb, var(--background-secondary) 67%, transparent);
+  --bui-settings-shadow: 0 2px 9px rgb(0 0 0 / 18%), inset 0 0 0 1px rgb(255 255 255 / 8%);
+}
+body.bui-enabled[data-bui-glass-settings="mac"] .bui-ribbon-vault-actions > .clickable-icon:has(> svg.lucide-settings),
+body.bui-enabled[data-bui-glass-settings="ios"] .bui-pages-mobile-settings-slot > .workspace-drawer-header-icon.mod-settings {
+  border-radius: 50%; border-color: transparent;
+  background: var(--bui-settings-rim) center / 100% 100% no-repeat var(--bui-settings-fill);
+  box-shadow: var(--bui-settings-shadow);
+  -webkit-backdrop-filter: blur(5px) saturate(120%);
+  backdrop-filter: blur(5px) saturate(120%);
+}
+body.bui-enabled[data-bui-glass-settings="mac"] .bui-ribbon-vault-actions > .clickable-icon:has(> svg.lucide-settings) {
+  backdrop-filter: url("#bui-glass-settings-lens") blur(1.35px) saturate(115%);
+}
+@media (hover: hover) {
+  body.bui-enabled[data-bui-glass-settings="mac"] .bui-ribbon-vault-actions > .clickable-icon:has(> svg.lucide-settings):hover {
+    background-color: var(--background-modifier-hover);
+  }
+}
+
+/* Source-verified completed text inside the native Bases editor. */
+.bases-table-cell ::highlight(nebula-focus-completed) { color: var(--text-muted); }
+
+body.bui-enabled .metadata-container [data-bui-property-visibility="hidden"],
+body.bui-enabled .metadata-container:not(.bui-properties-expanded) [data-bui-property-visibility="folded"],
+body.bui-enabled .metadata-container.is-collapsed .bui-visibility-controls,
+body.bui-enabled .bui-visibility-controls [hidden],
+body.bui-enabled .metadata-container .metadata-property[data-property-key="nf_record_layout"]:not(.bui-low-priority) { display: none; }
+.bui-visibility-controls { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.bui-visibility-controls button { font: inherit; font-size: var(--font-ui-small); color: var(--text-muted); background: transparent; box-shadow: none; padding: 3px 6px; }
+.bui-visibility-controls button:hover { color: var(--text-normal); background: var(--background-modifier-hover); }

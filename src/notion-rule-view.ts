@@ -1,9 +1,9 @@
 import {type App, MarkdownRenderChild, Modal, Notice, Plugin, TFile, debounce} from 'obsidian';
-import {displayRuleValue} from './notion-formula';
-import {NotionRuleModel, type RuleRow} from './notion-rule-model';
+import {renderRuleValue} from './notion-text-style';
 
-import {findRules, readSources, resolveRuleLink, ruleScope, RULES_FILE} from './notion-rule-workspace';
+import {findRules, loadRuleWorkspace, RULES_FILE} from './notion-rule-workspace';
 import {refreshRuleProperties} from './notion-rule-refresh';
+import {FormulaEditor} from './notion-formula-editor';
 
 class RuleView extends MarkdownRenderChild {
   private revision = 0;
@@ -25,19 +25,10 @@ class RuleView extends MarkdownRenderChild {
   private async render(rules: TFile) {
     const revision = ++this.revision;
     try {
-      const sources = readSources(await this.app.vault.cachedRead(rules));
+      const {rows, model, sources} = await loadRuleWorkspace(this.app, rules);
       if (this.revision !== revision) return;
-      const rows: RuleRow[] = [];
-      const inScope = ruleScope(this.app,rules);
-      for (const file of this.app.vault.getMarkdownFiles()) {
-        if (!inScope(file)) continue;
-        const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
-        if (!fm || typeof fm.nf_source_collection !== 'string' || !Object.hasOwn(sources, fm.nf_source_collection)) continue;
-        rows.push({key:file.path,source:fm.nf_source_collection,properties:fm});
-      }
-      const targets = rows.filter(row => this.id ? row.properties.nf_source_id === this.id : row.key === this.path);
+      const targets = [...rows.values()].filter(row => this.id ? row.properties.nf_source_id === this.id : row.key === this.path);
       if (targets.length !== 1) throw Error(targets.length ? '记录来源 ID 重复' : '未找到对应的本地记录');
-      const model = new NotionRuleModel(sources,rows,(ref,row) => resolveRuleLink(this.app,ref,row));
       const fields = model.fields(targets[0], this.fields);
       const el = this.containerEl;
       el.empty();
@@ -48,7 +39,14 @@ class RuleView extends MarkdownRenderChild {
       for (const field of fields) {
         const tr = body.createEl('tr');
         tr.createEl('td',{text:field.name});
-        tr.createEl('td',{text:'error' in field ? '未取得 · ' + field.error : displayRuleValue(field.value)});
+        const cell = tr.createEl('td');
+        let output: HTMLElement = cell;
+        if (sources[targets[0].source].properties[field.name]?.type === 'formula') {
+          const button = cell.createEl('button', {cls:'bui-formula-trigger', attr:{'aria-label':'编辑公式 · ' + field.name}});
+          button.onclick = () => new FormulaEditor(this.app, rules, targets[0].key, field.name).open();
+          output = button;
+        }
+        renderRuleValue(output, 'error' in field ? '未取得 · ' + field.error : field.value, '（空）');
       }
     } catch (error) {
       if (this.revision === revision) this.containerEl.setText(error instanceof Error ? error.message : '无法读取本地核算结果');

@@ -4,6 +4,7 @@ export type TableProfile = {
   titleProperty: string;
   tags: Record<string, 'single' | 'multi'>;
   wrap: boolean;
+  columnWrap?: Record<string, boolean>;
   scopeNote?: string;
   attachments: string[];
 };
@@ -56,11 +57,46 @@ export function tableProfile(viewOrConfig: unknown): TableProfile | null {
       if (!nonempty(property) || (kind !== 'single' && kind !== 'multi')) return null;
       Object.defineProperty(tags, property, {value: kind, enumerable: true, writable: true, configurable: true});
     }
+    const columnWrap = record(profile.columnWrap) ? Object.fromEntries(Object.entries(profile.columnWrap)
+      .filter(([id, enabled]) => /^(?:note|file|formula)\..+/.test(id) && typeof enabled === 'boolean')) as Record<string, boolean> : {};
     return {
       titleColumn: profile.titleColumn, titleProperty: profile.titleProperty,
       tags, wrap: wrapping(profile.wrap), attachments: [...profile.attachments],
+      ...(Object.keys(columnWrap).length ? {columnWrap} : {}),
       ...scopeNote(profile.scopeNote),
     };
+  } catch {return null;}
+}
+
+export function columnWraps(profile: TableProfile | null, property: string): boolean {
+  return profile?.columnWrap?.[property] ?? profile?.wrap ?? false;
+}
+
+export function applyColumnWrap(cell: HTMLElement, profile: TableProfile | null, property: string) {
+  if (profile?.columnWrap) {
+    const value = String(columnWraps(profile, property));
+    if (cell.dataset.buiCellWrap !== value) cell.dataset.buiCellWrap = value;
+  } else if (cell.dataset.buiCellWrap !== undefined) delete cell.dataset.buiCellWrap;
+}
+
+/** Native tables can declare select fields without opting into title and row layout.
+ * tagProperties uses the same note-property IDs as the record schema and CLI. */
+export function tableTags(view: unknown, profile = tableProfile(view)): TableProfile['tags'] | null {
+  if (profile) return profile.tags;
+  try {
+    if (!record(view)) return null;
+    const config = record(view.config) ? view.config : view;
+    const get = (key: string) => hasGetter(config) ? config.get(key) : config[key];
+    if (get('nebulaTable') != null) return null;
+    const properties = get('tagProperties');
+    if (!Array.isArray(properties)) return null;
+    const tags = tagMap();
+    for (const id of properties) {
+      if (!nonempty(id) || /^(file|formula)\./.test(id)) continue;
+      const name = id.replace(/^note\./, '');
+      if (nonempty(name)) tags[name] = 'single';
+    }
+    return Object.keys(tags).length ? tags : null;
   } catch {return null;}
 }
 

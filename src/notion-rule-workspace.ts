@@ -1,5 +1,5 @@
 import type {App, TFile} from 'obsidian';
-import type {RuleSources, RuleRow} from './notion-rule-model';
+import {NotionRuleModel, type RuleSources, type RuleRow} from './notion-rule-model';
 
 export const RULES_FILE = 'nebula-notion-rules.json';
 export function findRules(app: App, path: string): TFile | null {
@@ -10,7 +10,7 @@ export function findRules(app: App, path: string): TFile | null {
     if (!parts.pop()) return null;
   }
 }
-export function readSources(text: string): RuleSources {
+export function readRuleDocument(text: string) {
   const config: unknown = JSON.parse(text);
   if (!config || typeof config !== 'object' || !('version' in config) || config.version !== 1 ||
     !('sources' in config) || !config.sources || typeof config.sources !== 'object') throw Error('无法读取 Notion 核算规则文件');
@@ -19,8 +19,9 @@ export function readSources(text: string): RuleSources {
     if (!source?.properties || typeof source.properties !== 'object' ||
       !Object.values(source.properties).every(p => p && typeof p.type === 'string')) throw Error('规则文件缺少字段类型');
   }
-  return sources;
+  return config as {version: 1; sources: RuleSources};
 }
+export function readSources(text: string): RuleSources {return readRuleDocument(text).sources;}
 
 export function ruleScope(app: App, rules: TFile) {
   const prefix = rules.path.slice(0,-RULES_FILE.length);
@@ -31,4 +32,19 @@ export function ruleScope(app: App, rules: TFile) {
 export function resolveRuleLink(app: App, ref: string, row: RuleRow) {
   const link = /^\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(ref);
   return link ? app.metadataCache.getFirstLinkpathDest(link[1],row.key)?.path : undefined;
+}
+
+export async function loadRuleWorkspace(app: App, rules: TFile) {
+  const sources = readSources(await app.vault.cachedRead(rules));
+  const rows = new Map<string, RuleRow>();
+  const inScope = ruleScope(app, rules);
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!inScope(file)) continue;
+    const properties = app.metadataCache.getFileCache(file)?.frontmatter;
+    if (properties && typeof properties.nf_source_collection === 'string' && Object.hasOwn(sources, properties.nf_source_collection)) {
+      rows.set(file.path, {key: file.path, source: properties.nf_source_collection, properties});
+    }
+  }
+  const model = new NotionRuleModel(sources, [...rows.values()], (ref, row) => resolveRuleLink(app, ref, row), true);
+  return {rows, model, sources};
 }

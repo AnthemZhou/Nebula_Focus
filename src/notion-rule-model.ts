@@ -1,7 +1,8 @@
+import {checkLocalReceipt, type ReceiptSpec} from './local-receipt';
 import {evaluateFormula, parseFormula, type RuleValue} from './notion-formula';
 
 type Property = {
-  type: string; formula?: {expression: string};
+  type: string; nf_datetime?: boolean; nf_receipt?: ReceiptSpec; formula?: {expression: string};
   relation?: {data_source_id: string; dual_property?: {synced_property_name: string}};
   rollup?: {function: string; relation_property_name: string; rollup_property_name: string};
 };
@@ -26,7 +27,7 @@ export class NotionRuleModel {
   private computing = new Map<RuleRow, Set<string>>();
   private inverse = new Map<string, Map<string, Set<string>>>();
   constructor(readonly sources: RuleSources, private rows: RuleRow[],
-    private resolve: (reference: string, row: RuleRow) => string | undefined) {
+    private resolve: (reference: string, row: RuleRow) => string | undefined, private rich = false) {
     for (const row of rows) {
       if (this.byKey.has(row.key)) throw Error('记录路径重复');
       this.byKey.set(row.key, row);
@@ -92,7 +93,7 @@ export class NotionRuleModel {
     if (!schema || !Object.hasOwn(schema, name)) throw Error('找不到字段 ' + name);
     const spec = schema[name], raw = row.properties[name];
     if (!computed(spec.type)) {
-      if (spec.type === 'relation' || spec.type === 'multi_select') return links(raw);
+      if (spec.type === 'relation' || spec.type === 'multi_select' || spec.type === 'people') return links(raw);
       if (raw === undefined || raw === null) {
         if (spec.type === 'checkbox') return false;
         return ['title','rich_text','text','select','status'].includes(spec.type) ? '' : null;
@@ -113,7 +114,16 @@ export class NotionRuleModel {
         if (!expr) throw Error('缺少公式原文');
         let parsed = this.parsed.get(expr);
         if (!parsed) {parsed = parseFormula(expr); this.parsed.set(expr,parsed);}
-        value = evaluateFormula(parsed, property => this.get(row,property));
+        const receiptStatus = spec.nf_receipt && checkLocalReceipt(spec.nf_receipt,row,{
+          rows:this.rows,
+          linked:(from,field)=>links(from.properties[field]).map(ref=>{
+            const target=this.byKey.get(this.resolve(ref,from)??'');
+            if (!target || target.source!==this.sources[from.source]?.properties[field]?.relation?.data_source_id)
+              throw Error('凭证引用的来源不可用');
+            return target;
+          }),
+        });
+        value = receiptStatus ?? evaluateFormula(parsed, property => this.get(row,property), undefined, this.rich);
       }
       if (typeof value === 'number' && !Number.isFinite(value)) throw Error('计算结果不是有限数值');
       cache.set(name,value); return value;

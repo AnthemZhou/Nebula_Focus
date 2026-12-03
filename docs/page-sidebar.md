@@ -11,8 +11,8 @@ This guide describes **1.4.0**. Reminders, pins and unified search carry over fr
 ### 浏览与整理
 
 - `Project.md` 与 `Project/` 显示为一个 Project 入口。也识别文件夹内的同名笔记，例如 `Project/Project.md`。如果两种笔记同时存在，保留另一篇笔记的入口。
-- 页面树默认只显示 Markdown 页面与包含页面的目录，不显示独立 `.base` 数据库配置，也不显示仅含这些配置的空目录。数据库仍可从页面嵌入、提醒事项添加入口、选择器或原生文件列表访问；没有删除或改动数据库文件。
-- 侧栏按「置顶」「项目」「页面」分组。根目录中的文件夹及文件夹笔记归入「项目」，独立的根页面归入「页面」；项目内部仍沿用原来的父子关系，不复制或改动文件。
+- 页面树和置顶列表使用文档图标表示笔记，使用表格图标表示 `.base` 数据库和带记录索引的导入数据库首页。普通文件夹显示文件夹图标。行首箭头用来展开子项。
+- 侧栏按「置顶」「项目」「Database」「页面」分组。根目录中的文件夹及文件夹笔记归入「项目」，独立的根页面归入「页面」；项目内部仍沿用原来的父子关系，不复制或改动文件。
 - 点击侧栏页面、置顶项或页面搜索结果，默认在主内容区打开；即使焦点位于右侧标签，也不替换右侧记录。桌面主区顶部只显示当前页面标题，不再排列多个标签；主区已有同一页面时复用，否则使用未固定的当前主标签。已有固定或恢复的原生标签保留在底层，不强制关闭；切回原生外观后恢复显示。桌面侧栏中键及原有「在新标签页打开」也遵循单一主页面规则，另提供明确的「在右侧新标签页打开」。点击箭头展开子页面，没有正文的文件夹点击名称时展开。手机普通点击复用当前或已有页面，固定标签仍保留，也可明确选择新标签打开。
 - 桌面与手机顶部右侧都使用放大镜打开独立搜索，包含「直接搜索」「标签」「书签」「文件列表」四种模式，不替换页面侧栏。查找包含收起的子页面，原页面树的展开与排序保持不变。桌面分类固定在面板底部，顶部无框输入，点击外部或按 Esc 关闭。iPhone 使用全屏搜索页：分类在顶部，结果区可滚动，底部胶囊输入框贴近软键盘，旁边为关闭按钮；查询非空时可用输入框内的清除按钮。关闭保留查询且不跳转页面。
 - 悬停行时点击图钉即可置顶或取消置顶；完整操作保留在右键菜单中。项目与页面共用独立的「置顶」区域，位于「项目」上方，有置顶内容时出现。原有收藏无需重新设置。置顶列表可独立排序：桌面拖动、Alt + ↑ / ↓，或在右键菜单中选择「上移 / 下移」；取消置顶只移除快捷入口。普通点击置顶行在主区打开，拖动结束不同时打开页面。
@@ -56,7 +56,7 @@ This guide describes **1.4.0**. Reminders, pins and unified search carry over fr
 
 在「设置 → Nebula Focus → 更多设置 → 页面侧栏 → 隐藏页面路径」中，每行填写一个库内相对路径，例如 `Guide.md` 或 `Archive`，再点击「保存」。文件路径隐藏该文件；文件夹路径隐藏该文件夹及其子项。隐藏项不出现在侧栏页面树和置顶项中；桌面与手机独立页面搜索仍可查找，不会因此重新显示侧栏条目。删除对应行并保存即可恢复侧栏显示，已有收藏和排序设置会保留。
 
-路径按完整名称匹配，不使用通配符；`Archive` 不会隐藏 `Archive notes`，也不会自动隐藏同名的 `Archive.md`。需要隐藏同名笔记与文件夹时分别填写。生成视图的 `Nebula Views` 目录和所有独立 `.base` 条目自动从页面侧栏省略。隐藏仅影响页面侧栏，不移动、删除或修改文件；原生文件列表、页面嵌入和既有链接仍可访问它们。自定义列表存于 `pageSidebar.hiddenPaths`，文件重命名时会同步更新相应路径。
+路径按完整名称匹配，不使用通配符；`Archive` 不会隐藏 `Archive notes`，也不会自动隐藏同名的 `Archive.md`。需要隐藏同名笔记与文件夹时分别填写。侧栏会自动隐藏用于存放生成视图的 `Nebula Views` 目录。隐藏仅影响页面侧栏，不移动、删除或修改文件；原生文件列表、页面嵌入和既有链接仍可访问它们。自定义列表存于 `pageSidebar.hiddenPaths`，文件重命名时会同步更新相应路径。
 
 点击「新建页面」立即创建空白的 `未命名.md` 并在主页面打开，不弹出命名窗口；已有同名文件时自动使用 `未命名 1.md` 等名称，保留原有文件。名称直接在页面顶部的原生标题处修改，正文不会写入重复标题或界面标记。桌面尝试聚焦可见的原生标题；手机打开后自动收起侧栏，不强制唤起键盘。行内 ＋／「新建子页面」采用相同流程，在尚无同名文件夹的笔记下创建子页时，先创建该文件夹，原笔记保持原位置。
 
@@ -69,8 +69,8 @@ The page sidebar is built into Nebula Focus. Settings → Nebula Focus → 更�
 ### Browsing and organization
 
 - `Project.md` and `Project/` share one Project entry. Internal folder notes such as `Project/Project.md` are also recognized. If both notes exist, the second note remains accessible.
-- The page tree shows Markdown pages and their containing folders by default. Standalone `.base` configurations and folders containing only those configurations are omitted. Databases remain accessible through page embeds, the Reminders add-database action, selectors and the native file explorer; no database files are deleted or changed.
-- The sidebar groups entries under **置顶** (Pinned), **项目** (Projects) and **页面** (Pages). Root folders and folder notes appear under Projects; standalone root pages appear under Pages. Children retain their existing hierarchy, without copying or modifying files.
+- In the tree and pinned list, a document icon marks a note and a table icon marks a `.base` database or an imported database home with a record index. Folders have a folder icon. Use the arrow next to an entry to expand its children.
+- The sidebar groups entries under **置顶** (Pinned), **项目** (Projects), **Database** and **页面** (Pages). Root folders and folder notes appear under Projects; standalone root pages appear under Pages. Children retain their existing hierarchy, without copying or modifying files.
 - Sidebar pages, pins and page-search results open in the main content region, without replacing right-hand records even when a right-hand tab has focus. Desktop shows only the current page title at the top of the main region instead of a row of tabs. An existing main-region page is reused; otherwise the current unpinned main tab is used. Existing pinned and restored native tabs remain underneath rather than being forcibly closed, and return to view in native appearance. Desktop middle-click and the existing Open in new tab action also follow the single-main-page rule; an explicit Open in new right-hand tab action remains available. Arrows expand children; folder-only entries expand on title clicks. Mobile normal clicks reuse the current or an existing page while preserving pinned tabs; an explicit new-tab action is also available.
 - Desktop and mobile use a top-right magnifier for Direct Search, Tags, Bookmarks and Files modes, without replacing the page sidebar. Search includes collapsed descendants without changing tree expansion or ordering. Desktop keeps a borderless top input and bottom categories; outside click or Escape closes it. iPhone uses a full-screen search page with top categories, scrolling results and a bottom capsule input beside a close button, above the software keyboard. A clear button appears inside a nonempty input. Closing preserves the query without navigating away.
 - Use the row pin action to pin or unpin a page or project; full actions remain in its context menu. Pinned entries share a dedicated section above Projects, shown when it has entries. Existing favorites need no setup. Reorder pins independently with desktop dragging, Alt + ↑ / ↓, or Move up / Move down in the context menu. Unpinning only removes the shortcut. Clicking a pinned row opens its page in the main region; finishing a drag does not also open it.
@@ -114,7 +114,7 @@ Merging, pins, search and ordering never change existing note contents, filename
 
 Settings → Nebula Focus → 更多设置 (More settings) → Page sidebar → 隐藏页面路径 (Hidden page paths) controls which entries appear. Enter one vault-relative path per line, such as `Guide.md` or `Archive`, then choose Save. A file path hides that file; a folder path hides its subtree. Hidden items are absent from the sidebar tree and pins. The separate desktop/mobile page finder can still find these notes without restoring their sidebar entries. Remove a line and save to show it in the sidebar again; existing favorite and ordering preferences are retained.
 
-Paths match complete names, without wildcards: `Archive` does not hide `Archive notes` or the separate `Archive.md` note. List both paths when hiding a same-name note and folder. The generated `Nebula Views` directory and all standalone `.base` entries are automatically omitted from the sidebar. Hiding affects only the page sidebar; it never moves, deletes or modifies files. The native file explorer, page embeds and existing links retain access. Custom paths are stored in `pageSidebar.hiddenPaths` and follow file/folder renames.
+Paths match complete names, without wildcards: `Archive` does not hide `Archive notes` or the separate `Archive.md` note. List both paths when hiding a same-name note and folder. The sidebar automatically hides the generated `Nebula Views` directory. Hiding affects only the page sidebar; it never moves, deletes or modifies files. The native file explorer, page embeds and existing links retain access. Custom paths are stored in `pageSidebar.hiddenPaths` and follow file/folder renames.
 
 New page immediately creates an empty `未命名.md` and opens it in the main region, without a naming dialog. Existing names are preserved by choosing `未命名 1.md` and subsequent available names. Rename through the native title at the top of the page; no duplicate heading or UI markup is written into the body. Desktop attempts to focus a visible native title; mobile closes the drawer without forcing the keyboard open. Child-page actions use the same flow, creating a matching folder if needed while keeping the parent note in place.
 

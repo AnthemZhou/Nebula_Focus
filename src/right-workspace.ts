@@ -40,6 +40,7 @@ export class RightWorkspaceController extends Component {
   private timer = 0;
   private ribbon?: HTMLElement;
   private queue: Promise<unknown> = Promise.resolve();
+  private mainSelections = new WeakMap<WorkspaceContainer, object>();
   private saves: Promise<unknown> = Promise.resolve();
   private busy = new Set<WorkspaceLeaf>();
   private savedSignature: string;
@@ -98,16 +99,19 @@ export class RightWorkspaceController extends Component {
    * pinned/restored leaves stay intact, but only the selected main header is
    * presented; optional companion tabs belong to the right-hand region. */
   openFileInMain(file: TFile, anchor = this.current(), newTab = false): Promise<WorkspaceLeaf | undefined> {
+    const workspace = this.app.workspace, container = anchor?.getContainer() ?? workspace.rootSplit;
+    const selection = {};
+    if (!newTab) this.mainSelections.set(container, selection);
+    const superseded = () => !newTab && this.mainSelections.get(container) !== selection;
     return this.enqueue(async () => {
-      if (!this.allowedFile(file) || (anchor && !this.live(anchor))) return undefined;
-      const workspace = this.app.workspace, container = anchor?.getContainer() ?? workspace.rootSplit;
+      if (superseded() || !this.allowedFile(file) || (anchor && !this.live(anchor))) return undefined;
       const {content, main} = this.regions(container);
       const scope = Platform.isMobileApp ? content : content.filter(leaf => leaf.parent === main);
       const createTab = Platform.isMobileApp && newTab;
       const existing = !createTab && scope.find(leaf => leaf.getViewState().state?.file === file.path);
       if (existing) {
-        await workspace.revealLeaf(existing);
-        if (!this.isEnabled || !this.live(existing) || existing.getViewState().state?.file !== file.path) return undefined;
+        if (Platform.isMobileApp || workspace.getActiveViewOfType?.(ItemView)?.leaf !== existing) await workspace.revealLeaf(existing);
+        if (superseded() || !this.isEnabled || !this.live(existing) || existing.getViewState().state?.file !== file.path) return undefined;
         workspace.setActiveLeaf(existing, {focus: !Platform.isMobileApp});
         this.persistGroups(); return existing;
       }
@@ -122,8 +126,9 @@ export class RightWorkspaceController extends Component {
       try {
         await leaf.openFile(file, {active: false});
         if (!this.isEnabled || !this.live(leaf) || leaf.getViewState().state?.file !== file.path) return undefined;
-        await workspace.revealLeaf(leaf);
-        if (!this.isEnabled || !this.live(leaf) || leaf.getViewState().state?.file !== file.path) return undefined;
+        if (superseded()) return undefined;
+        if (Platform.isMobileApp || workspace.getActiveViewOfType?.(ItemView)?.leaf !== leaf) await workspace.revealLeaf(leaf);
+        if (superseded() || !this.isEnabled || !this.live(leaf) || leaf.getViewState().state?.file !== file.path) return undefined;
         // Revealing a tab does not activate it. Mobile changes the active page
         // without focusing the editor and unexpectedly raising its keyboard.
         workspace.setActiveLeaf(leaf, {focus: !Platform.isMobileApp}); return leaf;
@@ -356,7 +361,7 @@ export class RightWorkspaceController extends Component {
   }
   private persistGroups() {
     if (!this.ready || this.stopped || Platform.isMobileApp) return;
-    const layouts = this.layoutGroups(), groups: GroupState[] = [];
+    const layouts = this.groups.size ? this.layoutGroups() : [], groups: GroupState[] = [];
     for (const [container, tabs] of this.groups) {
       const members = this.leaves().filter(leaf => leaf.parent === tabs && leaf.getContainer() === container);
       if (!members.length) {this.groups.delete(container); continue;}

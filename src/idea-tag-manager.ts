@@ -4,15 +4,15 @@ import {IdeaTagOptions} from './idea-tag-order';
 import {guardTouchScrollClicks, positionAnchoredPopover, preferPopoverInputFocus, watchPopoverViewport} from './mobile-popover';
 import {TagDragMotion} from './tag-drag-motion';
 import {inheritTagTypography} from './tag-typography';
-import {tableProfile} from './table-profile';
+import {tableTags} from './table-profile';
 
-import {IdeaView, IdeaQuery, isHtmlElement, isIdeaView, isIdeaQuery, isIdeaPropertyConfig} from './idea-native';
+import {IdeaView, IdeaQuery, isHtmlElement, isNativeTableView, isIdeaQuery, isIdeaPropertyConfig} from './idea-native';
 type ManagerView = IdeaView & {
   theadEl: HTMLElement;
   config: IdeaView['config'] & {query: IdeaQuery; getPropertyConfig(property: string): unknown};
 };
 function managerView(value: unknown): value is ManagerView {
-  return isIdeaView(value) && isHtmlElement(value.theadEl) && isIdeaQuery(value.config.query) &&
+  return isNativeTableView(value) && isHtmlElement(value.theadEl) && isIdeaQuery(value.config.query) &&
     typeof value.config.getPropertyConfig === 'function';
 }
 export type TagCatalog = IdeaTagOptions & {values: string[]};
@@ -117,7 +117,7 @@ export class IdeaTagManager {
     const {view, anchor} = source;
     return managerView(view) && view?._loaded !== false && !view.isReadOnly && !view.readOnly && !view.queryController?.isReadOnly &&
       view.queryController?.view === view &&
-      view.type === 'table' && !!tableProfile(view)?.tags[source.property] && anchor.isConnected &&
+      view.type === 'table' && !!tableTags(view)?.[source.property] && anchor.isConnected &&
       view.theadEl?.contains(anchor) && typeof view.config?.getPropertyConfig === 'function' &&
       typeof view.config.query?.saveFn === 'function' &&
       !anchor.closest('[aria-readonly="true"], [aria-disabled="true"], .is-read-only, .is-disabled');

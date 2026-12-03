@@ -18,7 +18,7 @@ function enhancedTable(view: HTMLElement): boolean {
 /** Main validates the native view's profile before publishing its tag columns.
  * DOM decoration never infers select fields from arbitrary prose values. */
 function configuredTags(view: HTMLElement): Set<string> {
-  if (!enhancedTable(view)) return new Set();
+  if (view.dataset.viewType !== 'table') return new Set();
   try {
     const values: unknown = JSON.parse(view.dataset.buiTagProperties ?? '[]');
     return new Set(Array.isArray(values) ? values.filter((value): value is string =>

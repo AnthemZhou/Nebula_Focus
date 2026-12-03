@@ -257,6 +257,11 @@ test('output symlinks and active import locks are rejected', t => {
 test('workspace view bundles preserve grouping, summaries, frozen index and typed AI write rules', t => {
   const f = fixture(t);
   Object.assign(f.bundle.sources[0].schema, {
+    '项目': {type: 'relation', relation: {type: 'dual_property', data_source_id: projectSourceId,
+      dual_property: {synced_property_name: '收支明细'}}},
+    '复核项目': {type: 'relation', dataSourceUrl: `{collection://${projectSourceId}}`,
+      dual_property: {synced_property_name: '待复核明细'}},
+    '单向引用': {type: 'relation', dataSourceUrl: `collection://${projectSourceId}`},
     '状态': {type: 'status', status: {options: [{name: '进行中', color: 'green'}]}},
     '主题': {type: 'multi_select', options: [{name: '设计'}, {name: '开发', color: 'blue'}]},
     '合计': {type: 'rollup'},
@@ -273,6 +278,7 @@ test('workspace view bundles preserve grouping, summaries, frozen index and type
   ]};
   const nativeViews = {
     [pageId]: {configuration: {wrap_cells: true, frozen_column_index: 0,
+      properties: [{property_name:'摘要', wrap:false}, {property_name:'金额', wrap:true}, {property_id:'unknown',wrap:true}],
       group_by: {property_name: '类别', group_by: {group_by: 'exact', sort: {type: 'ascending'}}}}},
     [projectId]: {configuration: {frozen_column_index: -1}},
   };
@@ -286,12 +292,18 @@ test('workspace view bundles preserve grouping, summaries, frozen index and type
   assert.equal(grouped.nebulaNotionFrozenColumnIndex, 0); assert.equal(all.nebulaNotionFrozenColumnIndex, -1);
   assert.match(grouped.filters.and[1].and[0], /contains\(link\("Backup\/Records\//);
   assert.deepEqual(grouped.nebulaTable.attachments, ['附件']);
+  assert.deepEqual(grouped.nebulaTable.columnWrap, {[grouped.nebulaTable.titleColumn]:false,'note.金额':true});
+  assert.equal(all.nebulaTable.columnWrap, undefined);
   const rules = grouped.nebulaRecords;
   assert.deepEqual(JSON.parse(f.read(`Bases/${sourceId}.base`)).views[0].nebulaRecords, rules);
   assert.deepEqual(rules.defaults, {nf_source_collection: sourceId});
   assert.equal(rules.folder, `Backup/Records/${sourceId}`);
   assert.equal(rules.fields['计算结果'].readOnly, true); assert.equal(rules.fields['合计'].readOnly, true);
   assert.equal(rules.fields['项目'].type, 'relation'); assert.equal(rules.fields['附件'].type, 'attachment');
+  assert.equal(rules.fields['项目'].inverseProperty, '收支明细');
+  assert.equal(rules.fields['复核项目'].inverseProperty, '待复核明细');
+  assert.equal(rules.fields['复核项目'].targetCollection, projectSourceId);
+  assert.equal(rules.fields['单向引用'].inverseProperty, undefined);
   assert.deepEqual(rules.fields['状态'], {type: 'select', options: ['进行中'], optionColors: {'进行中': 'green'}});
   assert.deepEqual(rules.fields['主题'], {type: 'multi-select', options: ['设计','开发'], optionColors: {'开发':'blue'}});
   assert(f.read('Notion 关联数据备份.md').includes(`[[Backup/${location}|样例视图]]`));

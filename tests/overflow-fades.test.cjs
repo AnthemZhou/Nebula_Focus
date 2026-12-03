@@ -77,3 +77,17 @@ test('prose and toolbars never inherit a database fade, even when they overflow'
     assert.equal(f.el.className,'nf-reminders'); assert.equal(f.observers[0].targets.size,0);
   }finally{f.close();}
 });
+test('pinned columns never receive the leading mask and very narrow grids protect their first column at both edges',()=>{
+  const f=fixture();try{
+    f.el.classList.add('bui-notion-frozen');
+    f.el.firstElementChild.innerHTML='<div class="bases-thead"><div class="bases-td"></div></div>';
+    Object.defineProperty(f.el.querySelector('.bases-td'),'offsetWidth',{value:180});
+    f.fades.refresh(f.doc);
+    for(const x of [0,80,180,400]){f.scroll(x);assert.ok(!f.el.classList.contains('bui-overflow-left'));}
+    f.scroll(80);assert.ok(f.el.classList.contains('bui-overflow-right'));
+    f.resize(190);assert.ok(!f.el.classList.contains('bui-overflow-right'));
+    f.el.classList.remove('bui-notion-frozen');f.scroll(0);assert.ok(!f.el.classList.contains('bui-overflow-right'));
+    f.scroll(80);assert.ok(!f.el.classList.contains('bui-overflow-left'));
+    f.scroll(200);assert.ok(f.el.classList.contains('bui-overflow-left'));
+  }finally{f.close();}
+});

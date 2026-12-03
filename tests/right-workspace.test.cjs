@@ -545,3 +545,16 @@ test('readonly property anchors in popouts use their own window and document lis
     assert.equal(native.defaultPrevented, false); assert.equal(f.reveals.length, count);
   } finally {pop.window.close(); await f.close();}
 });
+
+test('rapid ordinary sidebar selections only open the latest requested page in the window', async () => {
+  const f = fixture();
+  try {
+    await f.start();
+    const first = f.controller.openFileInMain(f.files.get('Views/Ideas.base'), f.left);
+    const last = f.controller.openFileInMain(f.files.get('Notes/Beta.md'), f.left);
+    assert.equal(await first, undefined);
+    assert.equal((await last).getViewState().state.file, 'Notes/Beta.md');
+    assert.equal(f.left.getViewState().state.file, 'Notes/Alpha.md');
+    assert.deepEqual(f.opened.map(call => call.path), ['Notes/Beta.md']);
+  } finally {await f.close();}
+});

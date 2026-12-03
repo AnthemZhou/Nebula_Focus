@@ -86,6 +86,25 @@ function fixture({name='想法收集箱',profile,properties=['formula.想法','n
   return {dom,doc,view,adapter,entries,original,nativeCalls,tbody,container,host,box,close(){adapter.clear();dom.window.close();}};
 }
 
+test('mixed wrap settings apply to title and ordinary cells in live rows and height probes',()=>{
+  for(const [wrap, titleWrap, otherWrap] of [[false,true,false],[true,false,true]]) {
+    const profile={titleColumn:'formula.想法',titleProperty:'标题',tags:{},attachments:[],wrap,
+      columnWrap:{'formula.想法':titleWrap}};
+    const f=fixture({profile});
+    try {
+      const heights=[];
+      f.adapter.readHeight=row=>{
+        const cells=[...row.children].map(cell=>cell.dataset.buiCellWrap);
+        heights.push(cells);return 68;
+      };
+      assert.equal(f.adapter.refresh(f.view),true);f.view.updateVirtualDisplay();
+      const expected=[String(titleWrap),String(otherWrap)];
+      assert.equal(heights.length,f.entries.length);heights.forEach(pair=>assert.deepEqual(pair,expected));
+      for(const row of f.view.rows) assert.deepEqual([...row.el.children].map(c=>c.dataset.buiCellWrap),expected);
+    } finally {f.close();}
+  }
+});
+
 test('inert row measurements compact only the same supported tag cells as the live picker',()=>{
   const f=fixture();try{
     f.view.queryController.view=f.view;f.view.updateProperty=()=>{};
@@ -241,6 +260,54 @@ test('offscreen rows stay virtualized while a horizontally scrolled native edito
   } finally {f.close();}
 });
 
+test('fast page scroll keeps only the distant focused row and the visible range mounted',()=>{
+  const f=fixture();
+  try {
+    const {view,entries}=f;
+    while(entries.length<100) {
+      const path=entries.length+'.md';
+      entries.push({height:32,file:{path},getValue(){return path;}});
+    }
+    Object.defineProperty(f.dom.window,'innerHeight',{value:120,configurable:true});
+    const editor=view.rows[0].cells[0].inner;
+    f.box(editor,150,20,0);editor.focus();
+    f.adapter.refresh(view);view.updateVirtualDisplay();
+    f.box(f.container,400,()=>parseFloat(f.container.style.height),-1800);
+    f.box(editor,150,20,-1800);view.updateVirtualDisplay();
+    assert.equal(f.doc.activeElement,editor);
+    assert.ok(view.rows.some(r=>r.entry===entries[0]));
+    assert.ok(view.rows.some(r=>entries.indexOf(r.entry)>40));
+    assert.ok(view.rows.length<16);
+    assert.ok(!view.rows.some(r=>r.entry===entries[20]));
+  } finally {f.close();}
+});
+
+test('large grouped tables measure a distant viewport first and finish remaining rows over multiple frames',async()=>{
+  const f=fixture();
+  try {
+    const frames=controlledFrames(f), {entries,view}=f;
+    while(entries.length<120) {
+      const path=entries.length+'.md';
+      entries.push({height:32,file:{path},getValue(){return path;}});
+    }
+    const table=f.container.appendChild(f.doc.createElement('div')), body=table.appendChild(f.doc.createElement('div'));
+    f.box(table,400,()=>parseFloat(body.style.height)||0);
+    f.box(body,400,()=>parseFloat(body.style.height)||0);
+    view.groups.push({tableEl:table,tbodyEl:body,virtualize(){}});
+    view.data.groupedData=[{entries:entries.slice(0,60)},{entries:entries.slice(60)}];
+    Object.defineProperty(f.dom.window,'innerHeight',{value:180,configurable:true});
+    f.box(f.container,400,3840,-2400);
+    const measured=new Set();
+    f.adapter.readHeight=row=>{measured.add(row.querySelector('.bases-table-cell').textContent);return 32;};
+    f.adapter.refresh(view);view.updateVirtualDisplay();
+    assert.ok(measured.has('75.md'));
+    assert.ok(!measured.has('0.md'));
+    assert.ok(measured.size<25);
+    for(let i=0;i<25 && measured.size<entries.length;i++) await frames.flush();
+    assert.equal(measured.size,entries.length);
+  } finally {f.close();}
+});
+
 test('continuous native column resize does no row measurement and commits exact heights once on release',()=>{
   const f=fixture();
   try {
@@ -378,7 +445,7 @@ test('measurement probes and native selection or focus chrome do not invalidate 
   } finally {f.close();}
 });
 
-test('real text, tags, editor structure and geometry styles still invalidate after filtering chrome mutations',async()=>{
+test('row content mutations remeasure only their row while container mutations invalidate the table',async()=>{
   const f=fixture(),frames=controlledFrames(f);
   try {
     f.adapter.refresh(f.view);f.view.updateVirtualDisplay();
@@ -396,9 +463,13 @@ test('real text, tags, editor structure and geometry styles still invalidate aft
       const before=f.adapter.stats()[0];mutate();
       assert.equal(await frames.flush(),1);
       assert.equal(f.adapter.stats()[0].measurementBatches,before.measurementBatches+1);
-      assert.equal(f.adapter.stats()[0].measuredRows,before.measuredRows+f.entries.length);
+      assert.equal(f.adapter.stats()[0].measuredRows,before.measuredRows+1);
       assert.equal(frames.pending,0,'the content update settles after one layout');
     }
+    const before=f.adapter.stats()[0].measuredRows;
+    f.container.style.fontSize='18px';
+    await frames.flush();
+    assert.equal(f.adapter.stats()[0].measuredRows,before+f.entries.length);
   } finally {f.close();}
 });
 
@@ -527,6 +598,46 @@ test('unrecognized native layout shapes fall back without wrapping geometry meth
 });
 
 const financeProfile={titleColumn:'formula.流水页面',titleProperty:'流水摘要',tags:{税务分类:'multi'},wrap:true,attachments:[]};
+test('mobile auto-sized title columns fit the complete display name and respect manual widths',()=>{
+  const dom = new JSDOM('<body class="is-mobile"><div class="bases-view" style="--bui-touch-target:44px"><div class="bases-td"><div style="--icon-xs:16px;padding:0 8px;column-gap:4px"><span class="bases-table-header-name">流水摘要</span></div></div><div class="bases-table-container"></div></div></body>');
+  const win = dom.window, doc = win.document;
+  loadGeometryStyles(doc);
+  win.HTMLElement.prototype.getBoundingClientRect = function() {
+    return {width: this.matches('.bases-view') ? 320 : this.matches('.bui-text-width-measure') ? this.textContent.length * 10 : 0, height: 20};
+  };
+  const host = doc.querySelector('.bases-view'), header = host.querySelector('.bases-td');
+  const prop = financeProfile.titleColumn;
+  const names = ['短标题', '项目 A 报销付款'];
+  const info = {getWidth() {return this.customWidth || 75;}};
+  const view = {type:'table', _loaded:true, queryController:{viewContainerEl:host}, containerEl:host.lastElementChild,
+    config:{name:'月度收支',nebulaTable:financeProfile}, columnInfo:{[prop]:info},
+    header:{cells:[{prop,el:header,innerEl:header.firstElementChild}]}, updateVirtualDisplay(){},
+    data:{properties:[prop],data:names.map((name,index)=>({
+      file:{path:index+'.md'}, getRawProperty:()=>names[index], getValue:()=>({data:index+'.md'}),
+    }))}};
+  const module = {exports:{}};
+  new vm.Script(widthsSource).runInContext(vm.createContext({module,exports:module.exports,HTMLElement:win.HTMLElement}));
+  const widths = new module.exports.IdeaColumnWidths();
+  try {
+    widths.refresh(view);
+    const chrome = 44 + 16 + 16 + 4 + 2;
+    assert.equal(info.getWidth(), names[1].length * 10 + chrome);
+    // Some native renderers have additional internal padding around the link.
+    info.contentWidth = 138;
+    assert.equal(info.getWidth(), 138 + 44 + 16 + 4 + 2);
+    info.customWidth = 90;
+    assert.equal(info.getWidth(), 90);
+    widths.refresh(view);
+    assert.equal(info.getWidth(), 90);
+    delete info.customWidth;
+    names[0] = '一份需要完整显示的很长文件名'.repeat(3);
+    widths.refresh(view);
+    assert.equal(info.getWidth(), names[0].length * 10 + chrome);
+    doc.body.classList.remove('is-mobile');
+    widths.refresh(view);
+    assert.equal(info.getWidth(), 75);
+  } finally {widths.clear();win.close();}
+});
 test('profiled finance tables use natural content heights and restore native layout when wrapping is disabled',()=>{
   const profile=structuredClone(financeProfile),f=fixture({name:'收支流水',profile,properties:['formula.流水页面','note.税务分类']});
   try{
@@ -727,7 +838,7 @@ test('inert finance measurement distinguishes classifications and attachments fr
   }finally{f.close();}
 });
 
-test('relationship minima measure the displayed alias plus link icon, without turning prose or attachments into tags',()=>{
+test('relationship minima use the header and permit wrapped aliases, without turning prose or attachments into tags',()=>{
   const dom=new JSDOM(`<!doctype html><body><style>
     .multi-select-container{padding:6px 8px;gap:0}
     .multi-select-pill{padding:0;gap:0}
@@ -754,9 +865,8 @@ test('relationship minima measure the displayed alias plus link icon, without tu
   const widths=new module.exports.IdeaColumnWidths();
   try{
     assert.equal(widths.refresh(view),true);
-    assert.ok(measured.includes(alias));assert.equal(measured.includes(wiki),false);
-    assert.ok(relation.getWidth()>alias.length*8+20,'the icon and native cell padding count toward the minimum');
-    assert.ok(relation.getWidth()<wiki.length*8,'raw wiki markup and path do not create excess whitespace');
+    assert.equal(measured.includes(alias),false);
+    assert.ok(relation.getWidth() < alias.length*8,'a long relation can wrap within the column');
     assert.equal(prose.getWidth(),20);assert.equal(media.getWidth(),20);
     // A custom relationship name and an empty first cell still use the column's
     // actual wiki values, keeping the same complete-label clamp.
@@ -820,8 +930,8 @@ test('Notion frozen columns stay mounted with their native header and editor whe
       view.updateVirtualDisplay();
       assert(host.classList.contains('bui-notion-frozen'));
       for (const strip of [view.header, view.rows[0], view.footerSummary]) {
-        assert.equal(strip.cells[0].el.style.insetInlineStart, '480px');
-        assert.equal(strip.cells[1].el.style.insetInlineStart, '580px');
+        assert.equal(strip.cells[0].el.style.insetInlineStart, '0px');
+        assert.equal(strip.cells[1].el.style.insetInlineStart, '100px');
         assert.equal(strip.cells[2].el.isConnected, false, 'an offscreen nonfrozen cell remains virtualized');
       }
       const editor = view.rows[0].cells[0].inner;

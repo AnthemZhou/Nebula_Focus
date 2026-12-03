@@ -105,6 +105,14 @@ Imported Notion formula results start as source snapshots. A rules file enables 
 
 ## 本地核算 / Local calculations
 
+在 Bases 的布局菜单选择「实时核算表」，可以逐行查看关联记录计算出的公式和汇总。点标题可打开原记录。修改来源记录的字段或链接后，表内数值会自动刷新。导入笔记顶部的「查看导入信息」可展开来源 ID、链接和导入时间。
+
+Choose **实时核算表** in a Base’s layout menu to display live formula and rollup values for its records. Open a record through its title. Editing a source field or link refreshes the calculated cells. On imported notes, **查看导入信息** reveals the original source metadata.
+
+点带 **Σ** 的列中的计算结果，可以查看和编辑公式。「插入字段」可以引用当前数据库的属性。编辑时会显示预览，点击「保存公式」会更新本地规则文件，并重新计算使用这个字段的记录。缩窄分栏后可以横向滚动核算表。公式编辑器里的「文字颜色」和「背景色」可给选中的表达式着色。状态与备注会随公式条件变色。正文编辑模式下，可选中文字，从右键菜单或命令面板打开「文字颜色与背景」。
+
+Click a result in a **Σ** column to edit the local formula. Insert a property from the field picker and preview the result for the selected record. Saving updates the shared expression in the local rules file. The grid scrolls horizontally in narrow panes.
+
 在迁移目录放置 `nebula-notion-rules.json`，其中的 `version` 为 `1`，`sources` 按数据源 ID 保存 Notion 的 `properties` 定义，包括公式表达式、关联和汇总目标。把字段与原文保存在 Markdown，规则集在上级目录共享。
 
 打开记录后运行「查看当前记录的本地核算」，可以根据当前库内数据重算该记录的公式及汇总。页面也可用以下代码块显示指定记录的实时结果，将示例 ID 替换为目标记录的 `nf_source_id`；代码块留空表示当前记录。首行 ID 后可逐行写入想要显示的公式或汇总字段，顺序与页面显示顺序一致。首行使用句点（.）可选择当前记录的指定字段。
