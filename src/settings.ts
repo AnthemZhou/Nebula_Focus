@@ -1,7 +1,7 @@
 import {Platform, Plugin, PluginSettingTab, SettingDefinitionItem, type SettingDefinition} from 'obsidian';
 import type {PageSidebar} from './page-sidebar';
 import {readFontChoice, type FontPreferences} from './font-appearance';
-import {readHiddenPagePaths} from './page-tree';
+import {isPageSort, pageSortLabels, readHiddenPagePaths} from './page-tree';
 
 /** Sidebar preferences belong to the same plugin and settings queue as Bases. */
 export class NebulaFocusSettings extends PluginSettingTab {
@@ -89,8 +89,8 @@ export class NebulaFocusSettings extends PluginSettingTab {
         render: setting => {setting.addButton(button => button.setButtonText('打开侧栏').setCta()
           .onClick(() => this.sidebar.open()));}},
       ...startupSidebar,
-      {name: '排序方式', desc: '手动排序支持拖动、方向快捷键和行菜单；切回手动排序会恢复已保存的顺序。',
-        control: {type: 'dropdown', key: 'sort', options: {manual: '手动排序', name: '按名称排序'}}},
+      {name: '排序方式', desc: '点击侧栏放大镜旁的时钟，按最近更新时间排序。再点一次恢复原来的顺序。手动排序支持拖动和 Alt + ↑ / ↓。',
+        control: {type: 'dropdown', key: 'sort', options: pageSortLabels}},
       {name: '显示附件', desc: '在页面树中显示图片、PDF 等附件及其文件夹。',
         control: {type: 'toggle', key: 'showAttachments'}},
       {name: '隐藏页面路径', desc: '每行填写一个库内文件或文件夹路径，仅从页面侧栏和收藏隐藏，不会删除文件。删除对应行并保存即可恢复；原生文件列表始终可见。Nebula Views 生成配置目录自动隐藏。',
@@ -121,7 +121,7 @@ export class NebulaFocusSettings extends PluginSettingTab {
       case 'fontFamily': return this.font?.get() ?? 'default';
       case 'openOnStartup': return this.sidebar.settings.openOnStartup;
       case 'showAttachments': return this.sidebar.settings.showAttachments;
-      case 'sort': return this.sidebar.settings.sort;
+      case 'sort': return this.sidebar.sort;
       default: return undefined;
     }
   }
@@ -136,8 +136,8 @@ export class NebulaFocusSettings extends PluginSettingTab {
       saved = await this.font.set(readFontChoice(value));
     } else if ((key === 'openOnStartup' || key === 'showAttachments') && typeof value === 'boolean') {
       saved = await this.sidebar.update(state => ({...state, [key]: value}));
-    } else if (key === 'sort' && (value === 'manual' || value === 'name')) {
-      saved = await this.sidebar.update(state => ({...state, sort: value}));
+    } else if (key === 'sort' && isPageSort(value)) {
+      saved = await this.sidebar.setSort(value);
     }
     if (!saved) this.update();
   }

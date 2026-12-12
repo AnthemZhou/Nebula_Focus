@@ -42,9 +42,9 @@ The original TTF and Python tools are development inputs and are not bundled.
 
 ## Distribution
 
-The normal esbuild step embeds the WOFF2 as a data URL inside `main.js`. Standard
-Obsidian updates therefore install the font with their existing three files;
-there is no runtime font download, CDN dependency, or extra asset to copy.
+The standalone `main.js` embeds the WOFF2 for standard three-file Obsidian
+updates. The manual-install ZIP and development folder build ship the same
+WOFF2 next to a smaller `main.js`. Both installations load WenKai offline.
 The complete original license is also embedded in `main.js` via
 `THIRD-PARTY-NOTICES.md` and included separately in the manual-install archive.
 The source archive includes this WOFF2, provenance, license and conversion

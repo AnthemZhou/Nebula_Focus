@@ -156,3 +156,19 @@ test('a database without records appears once with its name even before the impo
     assert.deepEqual(tree.children[0].children.map(n => [n.title,n.filePath]), [['Tasks',path]]);
   }
 });
+
+test('recent updates use the newest visible descendant or folder note, with stable natural ties', () => {
+  const dated = (path, mtime) => ({...file(path), stat: {mtime}});
+  const root = folder('/', [
+    dated('A.md', 10), folder('A', [dated('A/2.md', 20), dated('A/10.md', 20), dated('A/Hidden.md', 500)]),
+    dated('B.base', 30), folder('C', [dated('C/C.md', 40), dated('C/Old.md', 1)]),
+  ]);
+  const settings = state({sort: 'modified', hiddenPaths: ['A/Hidden.md']});
+  const nodes = buildPageTree(root, settings);
+  assert.deepEqual(nodes.map(n => n.id), ['C', 'B.base', 'A']);
+  assert.deepEqual(nodes[2].children.map(n => n.id), ['A/2.md', 'A/10.md']);
+  root.children[1].children[1].stat.mtime = 50;
+  const updated = buildPageTree(root, settings);
+  assert.equal(updated[0].id, 'A');
+  assert.equal(updated[0].children[0].id, 'A/10.md');
+});

@@ -29,7 +29,7 @@ function renderer() {
 
 function controller() {
   const events = {changes: 0, failures: []};
-  const font = new FontAppearance('data:font/woff2;base64,dGVzdA==', () => events.changes++, error => events.failures.push(error));
+  const font = new FontAppearance(() => 'data:font/woff2;base64,dGVzdA==', () => events.changes++, error => events.failures.push(error));
   return {font, events};
 }
 

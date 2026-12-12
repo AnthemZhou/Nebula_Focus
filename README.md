@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.7.0](https://img.shields.io/badge/version-1.7.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.7.0)
+[![Version 1.8.0](https://img.shields.io/badge/version-1.8.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.8.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -18,7 +18,7 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 手机「AI 记录」聊天与电脑外部 AI/CLI 接口共用字段校验、新建、更新及页面链接；支持 OpenAI、DeepSeek 和自定义兼容接口。配置与用法见 [AI 记录](docs/ai-recording.md)。
 
-1.7.0 可以从数据库单元格打开本地公式编辑器，预览并保存计算规则。笔记属性支持始终显示、折叠时隐藏和始终隐藏。侧栏用图标区分页面、数据库和文件夹。
+1.8.0 新增[侧栏活动视图](docs/page-sidebar.md)。点击放大镜旁的时钟，即可在各分组内按最近更新时间排列，再点一次恢复原有顺序。插件启动时也减少了对云端文件的读取。
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -40,12 +40,12 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.7.0.zip`。
-2. 解压到库的 `.obsidian/plugins/nebula-focus/`，确认有 `main.js`、`manifest.json`、`styles.css`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.8.0.zip`。
+2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/vault)。
 
-更新时保留现有 `data.json`，替换上述三个运行文件，再重载插件。使用早期 `native-reading-ui` 开发插件的库，应先停用旧插件；如需迁移候选顺序，在两个插件均停用时复制旧 `data.json`。
+更新时保留现有 `data.json`，用新版压缩包内的运行文件覆盖同名文件，再重载插件。使用早期 `native-reading-ui` 开发插件的库，应先停用旧插件；如需迁移候选顺序，在两个插件均停用时复制旧 `data.json`。
 
 iPhone 使用 iCloud 库时，可在电脑更新同一库的插件目录，等待同步完成，再重新打开手机上的 Obsidian。若仍显示旧界面，彻底关闭并重开应用。GitHub Release、官方社区目录审核和客户端更新同步是不同阶段，安装附件以对应 Release 为准。
 
@@ -107,7 +107,7 @@ iPhone 使用 iCloud 库时，可在电脑更新同一库的插件目录，等�
 
 推荐使用外部 `.base` 文件。Markdown 内联 `base` 代码块的配置保存由 Obsidian 原生功能更新该代码块。插件不启动网络服务，也没有遥测。可选 AI 记录仅在发送消息时请求用户配置的 API，传递对话、截图和按需查询的数据；密钥保存在 Obsidian 密钥存储中。远程封面请求笔记引用图片的原始地址。详见 [AI 记录与 CLI](docs/ai-recording.md)。
 
-字体随 `main.js` 内嵌分发，默认不加载，选择后离线启用。字体保留独立的 SIL OFL 授权，见[字体说明](docs/fonts.md)与[第三方声明](THIRD-PARTY-NOTICES.md)。
+手动安装包将字体单独存放在 `main.js` 旁，三文件更新版将字体内嵌到 `main.js`。两种方式均在选用时离线加载字体。字体保留独立的 SIL OFL 授权，见[字体说明](docs/fonts.md)与[第三方声明](THIRD-PARTY-NOTICES.md)。
 
 ### 兼容范围
 
@@ -124,7 +124,7 @@ npm run build
 npm test
 ```
 
-构建生成 `main.js`。将它与 `manifest.json`、`styles.css` 放入现有测试库，再重载。定向测试可运行 `npm test -- workspace sidebar`；完整检查仍使用 `npm test`。手机验证复用同一个 iCloud 测试库，保留笔记与设置。
+测试库安装使用 `dist/folder/` 中的 `main.js` 和 `LXGWWenKai-Regular.woff2`，连同根目录的 `manifest.json`、`styles.css` 一起复制到插件目录。霞鹜文楷在选用时从本地加载。根目录的 `main.js` 供三文件安装使用，内含同一字体。定向测试可运行 `npm test -- workspace sidebar`；完整检查仍使用 `npm test`。手机验证复用同一个 iCloud 测试库，保留笔记与设置。
 
 发布前审阅并暂存公开源码、文档和版本信息，再运行 `npm run package`。源码包读取 Git 暂存区；不要暂存私人库、截图、备份或插件 `data.json`。发布检查与保留警告见[检查说明](docs/review-warnings.md)，测试组织见[测试审计](docs/test-suite-audit.md)。
 
@@ -134,7 +134,7 @@ npm test
 
 Nebula Focus makes local Markdown easier to browse and edit. Its navigation and typography take cues from Codex, while the mobile sidebar follows ChatGPT's restrained layout. Notes remain ordinary Markdown, properties and links that AI tools can read and edit directly.
 
-Version 1.7.0 lets you open a local formula from a database cell, preview its result and save the rule. Notes support three property visibility modes. Sidebar icons distinguish pages, databases and folders. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
+Version 1.8.0 adds [Activity view](docs/page-sidebar.md). Click the clock beside Search to see recent updates first within each group. Click again to restore your previous order. Startup also reads fewer cloud files. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -156,12 +156,12 @@ Automatic Bases, finance summaries and record layouts retain existing configurat
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.7.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
-2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, containing `main.js`, `manifest.json` and `styles.css`.
+1. Download `nebula-focus-1.8.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/vault) in a separate test vault.
 
-When updating, keep `data.json`, replace those three runtime files and reload the plugin. Disable the old `native-reading-ui` development plugin first if present; transfer its `data.json` with both plugins disabled when retaining old candidate ordering.
+When updating, keep `data.json`, copy the runtime files from the new archive over the installed ones and reload the plugin. Disable the old `native-reading-ui` development plugin first if present; transfer its `data.json` with both plugins disabled when retaining old candidate ordering.
 
 For an iCloud vault on iPhone, update the same vault's plugin folder from the computer, wait for sync, then reopen Obsidian on the phone. Fully quit and restart if it retains the old interface. GitHub releases, official directory review and client update synchronization are separate stages; release assets define the available package.
 
@@ -223,7 +223,7 @@ After opening a record from a table with an explicit title mapping, deliberately
 
 External `.base` files are recommended. Obsidian's native save updates an inline Markdown `base` block when changing its configuration. The plugin starts no network server and has no telemetry. Optional AI recording sends messages, selected images and requested database context to the user-configured API only when a message is sent; credentials use Obsidian SecretStorage. Remote covers request the original image URL referenced by the note. See [AI recording and CLI](docs/ai-recording.md).
 
-The optional font and its license ship inside `main.js`. Font data loads offline only when selected. The font retains its separate SIL OFL license; see [fonts](docs/fonts.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
+The manual ZIP stores the optional font next to `main.js`. The three-file update embeds it in `main.js`. Font data loads offline only when selected. The font retains its separate SIL OFL license; see [fonts](docs/fonts.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
 
 ### Compatibility
 
@@ -240,7 +240,7 @@ npm run build
 npm test
 ```
 
-The build creates `main.js`. Copy it with `manifest.json` and `styles.css` into the existing test vault, then reload. Use `npm test -- workspace sidebar` for focused checks and `npm test` for the full suite. Phone testing reuses one iCloud test vault, preserving notes and settings.
+For a test vault, copy `main.js` and `LXGWWenKai-Regular.woff2` from `dist/folder/` alongside the root `manifest.json` and `styles.css`. WenKai loads locally when selected. The root `main.js` embeds the same font for three-file installations. Use `npm test -- workspace sidebar` for focused checks and `npm test` for the full suite. Phone testing reuses one iCloud test vault, preserving notes and settings.
 
 Review and stage public source, documentation and version files before running `npm run package`. Source archives read the Git index; never stage private vaults, screenshots, backups or plugin `data.json`. See [review findings](docs/review-warnings.md) and the [test-suite audit](docs/test-suite-audit.md).
 

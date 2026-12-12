@@ -75,7 +75,11 @@ Summary options belong to the view: enable `showSummaries: true`; `amountPropert
 
 ## 旧布局迁移 / Legacy migration
 
+打开旧数据库或展示其嵌入视图时，插件检查该文件。需要一次处理整个库时，在命令面板运行「转换旧版财务视图」。
+
 旧 `.base` 中的 `type: nebula-finance` 转为 `type: table`，原标题列转为可显示记录链接的公式列。原有筛选、排序、分组、列顺序、其他自建视图和未知配置都保留；旧 `columnWidths` 补入原生 `columnSize`，已有原生列宽优先。再次运行转换不会重复添加公式或视图。
+
+Opening or embedding a Base checks it for migration. The **转换旧版财务视图** command checks the entire vault on demand.
 
 Legacy `type: nebula-finance` views convert to `type: table`, with a linked formula for the title column. Filters, sorting, grouping, column order, user-created views and unknown configuration remain intact. Legacy `columnWidths` fill missing native `columnSize` entries without replacing existing native widths. Repeated conversion does not duplicate formulas or views.
 

@@ -22,7 +22,7 @@ export class FontAppearance {
   private documents = new Set<Document>();
   private stopped = false;
 
-  constructor(private source: string, private changed: () => void, private failed: (error: unknown) => void) {}
+  constructor(private source: () => string, private changed: () => void, private failed: (error: unknown) => void) {}
 
   sync(doc: Document, selection: boolean | 'codex-system'): void {
     if (this.stopped) return;
@@ -46,7 +46,7 @@ export class FontAppearance {
     try {
       const Font = doc.defaultView?.FontFace;
       if (!Font || !doc.fonts) throw new Error('当前环境无法加载内置字体');
-      const face = new Font(BUNDLED_FONT_FAMILY, `url("${this.source}")`, {weight: '400', style: 'normal', display: 'swap'});
+      const face = new Font(BUNDLED_FONT_FAMILY, `url(${JSON.stringify(this.source())})`, {weight: '400', style: 'normal', display: 'swap'});
       state.face = face;
       void face.load().then(() => {
         if (this.stopped || this.states.get(doc) !== state) return;

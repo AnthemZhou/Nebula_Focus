@@ -148,7 +148,7 @@ test('real plugin startup registers external archives only for desktop filesyste
           if(name==='./page-sidebar')return {PageSidebar:class {
             onload(){this.indexedSettings={ribbon:!!this.ribbon,archives:!!this.archives,rightWorkspace:!!this.rightWorkspace};}
           }};
-          if(name==='./finance-native-migration')return {migrateFinanceBases:async()=>({failed:[]})};
+          if(name==='./finance-native-migration')return {registerFinanceMigration(){}};
           if(name==='./native-presentation')return {record:value=>!!value&&typeof value==='object',nativeAppField:(app,key)=>app[key]};
           if(name.includes('.woff2'))return '';
           if(name.startsWith('node:')){f.nodeLoads.push(name);throw Error('Node loaded during startup');}

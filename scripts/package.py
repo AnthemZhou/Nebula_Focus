@@ -55,14 +55,12 @@ def write_source(archive, path, destination):
 
 
 assets = ['main.js', 'manifest.json', 'styles.css']
-asset_contents = {}
 documents = ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md']
 for filename in assets + documents:
     path = root / filename
     if not path.is_file() or path.is_symlink():
         raise SystemExit(f'Missing regular release asset: {filename}')
-    asset_contents[filename] = path.read_bytes()
-    if filename != 'main.js' and asset_contents[filename] != source_bytes(filename):
+    if filename != 'main.js' and path.read_bytes() != source_bytes(filename):
         raise SystemExit(f'Stage the release asset changes before packaging: {filename}')
 manifest = json.loads(source_bytes('manifest.json'))
 plugin_id, version = manifest['id'], manifest['version']
@@ -72,10 +70,14 @@ if not re.fullmatch(r'[A-Za-z0-9_-]+', plugin_id) or not re.fullmatch(r'[0-9]+\.
 dist = root / 'dist'
 dist.mkdir(exist_ok=True)
 names = [f'{plugin_id}-{version}.zip', f'{plugin_id}-{version}-source.zip', f'{plugin_id}-{version}-examples.zip']
+folder_bundle = dist / 'folder' / 'main.js'
+if not folder_bundle.is_file() or folder_bundle.is_symlink() or folder_bundle.parent.is_symlink():
+    raise SystemExit('Run the build to create dist/folder/main.js before packaging.')
 with zipfile.ZipFile(dist / names[0], 'w', zipfile.ZIP_DEFLATED) as archive:
+    write_source(archive, 'assets/fonts/LXGWWenKai-Regular.woff2', f'{plugin_id}/LXGWWenKai-Regular.woff2')
     for filename in assets + documents:
         if filename == 'main.js':
-            archive.writestr(f'{plugin_id}/{filename}', asset_contents[filename])
+            archive.writestr(f'{plugin_id}/{filename}', folder_bundle.read_bytes())
         else:
             write_source(archive, filename, f'{plugin_id}/{filename}')
 with zipfile.ZipFile(dist / names[1], 'w', zipfile.ZIP_DEFLATED) as archive:

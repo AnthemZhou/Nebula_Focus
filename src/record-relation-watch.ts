@@ -30,12 +30,15 @@ export class RecordRelationWatch {
     plugin.register(() => {this.stopped = true; this.previous.clear(); this.dirty.clear(); this.created.clear();});
     this.app.workspace.onLayoutReady(() => {
       if (this.stopped) return;
-      for (const file of this.app.vault.getMarkdownFiles()) {
-        const current = state(this.app.metadataCache.getFileCache(file)?.frontmatter);
-        if (current) this.previous.set(file.path, current);
-      }
       plugin.registerEvent(this.app.vault.on('modify', file => {
-        if (file instanceof TFile && file.extension === 'md' && /(?:^|\/)Records\//.test(file.path)) this.dirty.add(file.path);
+        if (!(file instanceof TFile) || file.extension !== 'md' || !/(?:^|\/)Records\//.test(file.path)) return;
+        // Vault modify precedes the asynchronous metadata update. On a warm
+        // cache this is the previous version, even for the first edit after startup.
+        if (!this.previous.has(file.path) && !this.created.has(file.path)) {
+          const before = state(this.app.metadataCache.getFileCache(file)?.frontmatter);
+          if (before) this.previous.set(file.path, before);
+        }
+        this.dirty.add(file.path);
       }));
       plugin.registerEvent(this.app.vault.on('create', file => {
         if (file instanceof TFile && file.extension === 'md' && /(?:^|\/)Records\//.test(file.path)) this.created.add(file.path);
@@ -49,6 +52,7 @@ export class RecordRelationWatch {
         this.previous.delete(file.path); this.dirty.delete(file.path); this.created.delete(file.path);
       }));
       plugin.registerEvent(this.app.metadataCache.on('changed', (file, _data, cache) => {
+        if (!/(?:^|\/)Records\//.test(file.path)) return;
         const before = this.previous.get(file.path), after = state(cache.frontmatter);
         const edited = this.dirty.delete(file.path), added = this.created.has(file.path);
         if (!after) {this.previous.delete(file.path);return;}
@@ -67,7 +71,7 @@ export class RecordRelationWatch {
     });
     plugin.addCommand({id:'reconcile-current-record-relations', name:'重新同步当前记录的双向关联', checkCallback: checking => {
       const file = this.app.workspace.getActiveFile();
-      if (!file || file.extension !== 'md' || !this.previous.has(file.path) || !findRules(this.app,file.path)) return false;
+      if (!file || file.extension !== 'md' || !this.app.metadataCache.getFileCache(file)?.frontmatter?.nf_source_collection || !findRules(this.app,file.path)) return false;
       if (!checking) void this.records().queueWrite(() => this.reconcile(file))
         .then(() => new Notice('已核对当前记录的双向关联')).catch(error => new Notice(String(error)));
       return true;

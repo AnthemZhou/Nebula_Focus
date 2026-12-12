@@ -1,8 +1,8 @@
 # 页面侧栏 / Page sidebar
 
-本文描述 **1.4.0**。提醒事项、置顶及统一搜索沿用 1.3.0；本轮将桌面原生仓库切换移到侧栏顶部、搜索按钮左侧，帮助和设置仍在最左竖条底端。桌面「新建页面」在顶部「提醒事项」上方；手机改为底部左侧圆形设置、右侧紫色新建胶囊，启动时保持侧栏收起。颜色与导航规则见[工作区外观](workspace-layout.md)。
+侧栏顶部可切换仓库、查看最近更新或搜索页面。桌面端的帮助和设置仍在最左竖条底端。桌面「新建页面」在顶部「提醒事项」上方；手机改为底部左侧圆形设置、右侧紫色新建胶囊，启动时保持侧栏收起。颜色与导航规则见[工作区外观](workspace-layout.md)。
 
-This guide describes **1.4.0**. Reminders, pins and unified search carry over from 1.3.0. The desktop native vault picker now sits at the top of the sidebar, left of Search; Help and Settings remain at the bottom of the left rail. Desktop keeps New page above Reminders at the top. Mobile places a circular Settings control to the left of a purple New page capsule in the footer, and keeps the drawer collapsed at startup. See [workspace appearance](workspace-layout.md) for colors and navigation.
+Use the sidebar header to switch vaults, show recent updates or search. On desktop, Help and Settings remain at the bottom of the left rail. Desktop keeps New page above Reminders at the top. Mobile places a circular Settings control to the left of a purple New page capsule in the footer, and keeps the drawer collapsed at startup. See [workspace appearance](workspace-layout.md) for colors and navigation.
 
 ## 中文
 
@@ -19,7 +19,8 @@ This guide describes **1.4.0**. Reminders, pins and unified search carry over fr
 - 桌面「新建页面」位于顶部提醒事项上方；手机使用底部靠右的紫色新建胶囊，左侧为圆形设置按钮。每端仅保留一个新建入口，用于创建根页面；行内 ＋ 或菜单中的「新建子页面」创建子笔记。
 - 提醒事项入口可以改名：右键入口选择「重命名」，或点击提醒事项页面标题原位编辑；也可在插件设置中的「提醒事项 → 页面名称」输入后保存。名称只改变该功能页及入口的显示，不创建或重命名 Markdown 文件。
 - 默认使用手动排序。根级项目与独立页面分别在各自分组内排序，项目内部的文件夹和笔记仍共用同级顺序。桌面可直接拖动，也可使用 Alt + ↑ / ↓ 或行菜单的「上移 / 下移」。顺序、置顶、展开状态会在重载后保留。
-- 右键点击侧栏顶部或空白处可切换名称排序、显示附件、打开原生文件列表。切回手动排序会恢复之前保存的顺序。
+- 点击放大镜左侧的时钟切换「活动视图」。开启时按最近更新时间排序，列表右侧显示时间或日期。侧栏较窄时会为标题让出空间。再点一次恢复之前的排序。
+- 右键点击侧栏顶部或空白处可选择「按名称排序」或「按最近更新排序」。最近更新按修改时间从新到旧排列，同级文件夹与项目取自身页面和可见子项中的最新时间。置顶区保留单独的顺序。菜单也可以显示附件或打开原生文件列表。切回手动排序会恢复之前保存的顺序。
 
 同一页面在置顶区和页面树中只高亮成功打开的那个入口，不同时选中两处。内容切换到提醒事项或空白页等非文件视图时，不沿用上一个笔记的高亮；仅将焦点移入侧栏不会清除当前文件的选中状态。
 
@@ -77,7 +78,8 @@ The page sidebar is built into Nebula Focus. Settings → Nebula Focus → 更�
 - Desktop keeps New page above Reminders. Mobile uses a purple New page capsule at the bottom right, with a circular Settings control on its left. Each platform has one root-page creation entry; the row's plus button or menu creates a child page.
 - Reminders can be renamed: right-click its entry and choose Rename, edit the heading directly on the Reminders page, or save a Page name in the Reminders settings group. This changes the feature page and sidebar label without creating or renaming a Markdown file.
 - Manual sorting is the default. Root projects and standalone pages reorder within their own groups; folders and notes inside a project still share one sibling order. On desktop, drag rows, use Alt + ↑ / ↓, or use the row menu to move items. Ordering, pins and expanded state survive reloads.
-- Right-click the sidebar header or blank space to change sorting, show attachments or open the native file explorer. Switching back to manual sorting restores the saved order.
+- Use the clock beside Search to toggle Activity view. It sorts by last update and displays times or dates when space permits. Click again to return to the previous sort order.
+- Right-click the sidebar header or blank space to sort by name or most recently updated. Recent updates appear first within each section and level. Projects and folders use the newest timestamp among their own page and visible descendants. Pins keep their own order. The same menu can show attachments or open the native file explorer. Switching back to manual sorting restores the saved order.
 
 A page shown in both Pinned and the tree highlights only the entry used to open it successfully. Switching content to Reminders or another non-file view clears stale note selection; simply focusing the sidebar preserves selection of the current file.
 

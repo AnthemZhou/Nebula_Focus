@@ -218,12 +218,18 @@ test('native metadata events sync real edits and undo, while initial indexing do
     projects:{properties:{子记录:{type:'relation',relation:{data_source_id:'costs',dual_property:{synced_property_name:'关联'}}}}}}}));
   app.workspace={onLayoutReady:fn=>fn(),getActiveFile:()=>file};
   const watch=new mod.exports.RecordRelationWatch(app,()=>f.service);
+  let startupReads = 0;
+  const cached = app.metadataCache.getFileCache;
+  app.metadataCache.getFileCache = entry => {startupReads++; return cached(entry);};
   watch.register({register(){},registerEvent(){},addCommand:c=>commands.push(c)});
+  assert.equal(startupReads,0);
+  assert.equal(commands[0].checkCallback(true),true);
   const notify=async()=>{listeners.changed(file,'',app.metadataCache.getFileCache(file));await f.service.queueWrite(async()=>{});};
   const inverse=()=>YAML.parse(front(f.contents.get(dest)).frontmatter).子记录;
-  await notify();assert.deepEqual(inverse(),[]);
+  // First edit after loading a warm vault, before any metadata changed event.
+  assert.deepEqual(inverse(),[]);
   for(const [value,wanted] of [[['[[Finance/Records/projects/A]]'],['[[Finance/Records/costs/row|记录]]']],[[],[]]]) {
-    f.contents.set(src,body({...row,关联:value}));listeners.modify(file);await notify();assert.deepEqual(inverse(),wanted);
+    listeners.modify(file);f.contents.set(src,body({...row,关联:value}));await notify();assert.deepEqual(inverse(),wanted);
   }
   assert.equal(notices.length,0);assert.equal(commands[0].checkCallback(true),true);
 });

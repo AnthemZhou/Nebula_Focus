@@ -35,7 +35,7 @@ import {RibbonController, type RibbonPreferences} from './ribbon-controller';
 import {RemindersController} from './reminders';
 import type {ReminderPreferences} from './reminder-model';
 import {ArchiveController, type ArchivePreferences} from './archive-controller';
-import {migrateFinanceBases} from './finance-native-migration';
+import {registerFinanceMigration} from './finance-native-migration';
 import {AutoBaseSetup} from './auto-base-setup';
 import {noteSource} from './note-source';
 import {applyColumnWrap, tableProfile, tableTags, tableTitleProfiles} from './table-profile';
@@ -123,7 +123,11 @@ export default class NebulaFocus extends Plugin {
   private pageSidebar?: PageSidebar;
   private presentationDocs = new Set<Document>();
   private trackedFontDocs = new WeakSet<Document>();
-  private fontAppearance = new FontAppearance(wenkaiFont, () => {
+  private fontAppearance = new FontAppearance(() => {
+    if (wenkaiFont.startsWith('data:')) return wenkaiFont;
+    const directory = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
+    return this.app.vault.adapter.getResourcePath(`${directory}/${wenkaiFont}`);
+  }, () => {
     if (this.disposed) return;
     this.ideaWidths.invalidate(); this.ideaRows.invalidate(); this.schedule();
     this.app.workspace.trigger('css-change');
@@ -142,11 +146,7 @@ export default class NebulaFocus extends Plugin {
     this.mobileDrawer = this.addChild(new MobileDrawerSurface(this, this.active));
     this.hoverHints = this.addChild(new HoverHints(this, this.active));
     this.autoBases = new AutoBaseSetup(this.app, this.manifest.id, () => this.active && !this.disposed);
-    this.app.workspace.onLayoutReady(() => {
-      void migrateFinanceBases(this.app.vault, this.manifest.id, () => !this.disposed).then(result => {
-        if (!this.disposed && result.failed.length) new Notice('部分财务视图未转换，可重新载入插件重试。');
-      }).catch((error: unknown) => {if (!this.disposed) console.error('财务视图迁移未完成', error);});
-    });
+    registerFinanceMigration(this);
     this.installShortcutGuides();
     registerNotionExport(this);
     registerNotionRules(this);
@@ -250,7 +250,7 @@ export default class NebulaFocus extends Plugin {
       hotkeys: [APPEARANCE_HOTKEY], callback: () => this.setAppearance(!this.active)});
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed) return;
-      this.installFactories(); this.scan(); this.prepareNoteDatabase(this.app.workspace.getActiveFile());
+      this.installFactories(); this.schedule(); this.prepareNoteDatabase(this.app.workspace.getActiveFile());
     });
     this.registerEvent(this.app.workspace.on('layout-change', () => this.schedule()));
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.scheduleNavigation()));

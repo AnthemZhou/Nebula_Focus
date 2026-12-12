@@ -1607,11 +1607,20 @@ body.bui-enabled .bui-pages-toolbar .bui-pages-search {
   flex: 1; min-width: 0; margin: 0; border-color: transparent; border-radius: 9px;
 }
 body.bui-enabled .bui-pages-toolbar .bui-pages-search:focus-within {border-color: var(--interactive-accent);}
-body.bui-enabled .bui-pages-toolbar button.bui-pages-icon-button {width: 30px; height: 32px; border-radius: 8px;}
-/* Desktop keeps one search affordance, in the same corner as the phone. */
-body.bui-enabled:not(.is-mobile) .bui-pages-toolbar.bui-pages-desktop-header {justify-content: flex-end; padding-bottom: 8px;}
-body.bui-enabled:not(.is-mobile) .bui-pages-desktop-header button.bui-pages-search-button {margin-inline-start: auto; width: 32px; height: 32px; color: var(--text-muted); border-radius: 50%;}
-body.bui-enabled:not(.is-mobile) .bui-pages-desktop-header .bui-pages-search-button svg {width: 18px; height: 18px;}
+body.bui-enabled .bui-pages-header-actions {
+  display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto;
+}
+body.bui-enabled .bui-pages-header-actions button.bui-pages-icon-button {
+  width: 32px; height: 32px; min-width: 0; border-radius: 9px;
+}
+body.bui-enabled .bui-pages-header-actions svg {width: 18px; height: 18px; stroke-width: 1.8;}
+body.bui-enabled .bui-pages-header-actions button[aria-pressed="true"] {
+  color: var(--text-accent); background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+body.bui-enabled .bui-page-sidebar .bui-pages-icon-button:focus-visible {
+  outline: 2px solid var(--interactive-accent); outline-offset: -2px;
+}
+body.bui-enabled:not(.is-mobile) .bui-pages-toolbar.bui-pages-desktop-header {gap: 4px; padding-bottom: 8px;}
 /* Desktop reuses the real vault picker in the sidebar header. */
 body.bui-enabled:not(.is-mobile) .bui-pages-desktop-header {
   min-width: 0;
@@ -1644,7 +1653,6 @@ body.bui-enabled:not(.is-mobile) .workspace-sidedock-vault-profile.bui-header-va
 }
 
 body.bui-enabled .bui-page-sidebar button.bui-page-pin.is-pinned {color: var(--text-accent);}
-body.bui-enabled .bui-page-sidebar button.bui-page-pin:focus-visible {outline: 2px solid var(--interactive-accent); outline-offset: -2px;}
 
 body.bui-enabled .bui-page-sidebar button.bui-pages-reminders {
   display: flex; justify-content: flex-start; align-items: center; gap: 9px; width: 100%; height: auto; min-height: 30px;
@@ -1658,7 +1666,6 @@ body.bui-enabled .bui-page-sidebar button.bui-pages-reminders:hover {background:
 body.bui-enabled .bui-page-sidebar button.bui-pages-reminders.is-active {background: var(--nav-item-background-active); color: var(--text-normal);}
 body.bui-enabled .bui-page-sidebar button.bui-pages-reminders:focus-visible {outline: 2px solid var(--interactive-accent); outline-offset: -2px;}
 body.bui-enabled.is-mobile .bui-pages-toolbar {gap: 4px; padding-bottom: 10px;}
-body.bui-enabled.is-mobile .bui-pages-toolbar button.bui-pages-icon-button {width: 36px; height: 44px;}
 body.bui-enabled.is-mobile .bui-page-sidebar :is(.bui-page-row, .bui-page-favorite-open, button.bui-pages-reminders) {
   min-height: var(--bui-sidebar-row-height);
 }
@@ -1686,6 +1693,17 @@ body.bui-enabled:not(.is-mobile) .bui-pages-group + .bui-pages-group {margin-top
 }
 .bui-page-row.is-active {background: var(--nav-item-background-active, var(--background-modifier-hover)); color: var(--nav-item-color-active, var(--text-normal)); font-weight: var(--nav-item-weight-active, var(--nav-item-weight, 400));}
 .bui-page-row:focus-visible {outline: 2px solid var(--interactive-accent); outline-offset: -2px;}
+.bui-page-row:has(.bui-page-updated) {container-type: inline-size;}
+.bui-page-updated {
+  flex: none; min-width: 42px; text-align: end; white-space: nowrap;
+  color: var(--text-muted); font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .bui-page-row:is(:hover, :focus-within) .bui-page-updated {display: none;}
+}
+@container (width < 165px) {
+  .bui-page-updated {display: none;}
+}
 .bui-page-icon {display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 20px; flex-shrink: 0; color: var(--text-muted); pointer-events: none;}
 .bui-page-icon svg {width: 16px; height: 16px; stroke-width: 1.6px;}
 .bui-page-row.is-active .bui-page-icon, .bui-page-favorite.is-active .bui-page-icon {color: inherit;}
@@ -1749,14 +1767,17 @@ body.bui-enabled.is-mobile .bui-pages-vault-name {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text-normal); font-size: 1.125em; font-weight: 600;
 }
-body.bui-enabled.is-mobile .bui-pages-toolbar button.bui-pages-search-button {
-  position: relative; z-index: 3; width: 44px; height: 44px; border-radius: 50%;
-  color: var(--text-normal); background: color-mix(in srgb, var(--background-modifier-hover) 70%, transparent);
-  border: 1px solid color-mix(in srgb, var(--text-normal) 9%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-normal) 7%, transparent), 0 2px 10px #00000012;
+body.bui-enabled.is-mobile .bui-pages-header-actions {
+  position: relative; z-index: 3; gap: 0; border-radius: 22px;
+  background: color-mix(in srgb, var(--background-modifier-hover) 70%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-normal) 9%, transparent), 0 2px 10px #00000012;
   backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
-body.bui-enabled.is-mobile .bui-pages-search-button svg {width: 22px; height: 22px;}
+body.bui-enabled.is-mobile .bui-pages-header-actions button.bui-pages-icon-button {
+  width: 44px; height: 44px; border-radius: 50%;
+}
+body.bui-enabled.is-mobile .bui-pages-header-actions button:not([aria-pressed="true"]) {color: var(--text-normal);}
+body.bui-enabled.is-mobile .bui-pages-header-actions svg {width: 21px; height: 21px;}
 body.bui-enabled.is-mobile .view-content.bui-page-sidebar {position: relative; padding: 8px 12px 0;}
 /* The phone drawer already starts at the native header's safe-area offset. */
 body.bui-enabled.is-phone .view-content.bui-page-sidebar {padding-top: 0;}
@@ -1806,9 +1827,14 @@ body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-heade
 }
 body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header-left {
   position: absolute; top: var(--view-header-top-offset, max(12px, var(--safe-area-inset-top, 0px))); left: 16px;
-  width: calc(100% - 88px); height: 44px; justify-content: center; pointer-events: auto;
+  /* Leave both 44px hit targets, the 10px gap and two 16px insets clear. */
+  width: calc(100% - 130px); min-width: 0; height: 44px; justify-content: center; pointer-events: auto;
 }
-body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header-name-text {font-size: calc(var(--bui-mobile-font-size) * 1.125);}
+body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header-name {min-width: 0; max-width: 100%;}
+body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header-name-text {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: calc(var(--bui-mobile-font-size) * 1.125);
+}
 body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header-info {display: none;}
 body.bui-enabled.is-phone .workspace-drawer.mod-left:has(.bui-pages-mobile-header) .workspace-drawer-header .workspace-drawer-header-icon.mod-settings {
   position: absolute; right: 16px; bottom: calc(max(16px, var(--safe-area-inset-bottom, 0px)) + 12px);
@@ -1932,7 +1958,7 @@ body.bui-enabled.is-phone .bui-sidebar-search-result.is-body-match .bui-sidebar-
 body.bui-enabled.is-phone .bui-sidebar-search-modes {order: 0; gap: 4px; padding: 6px 12px; border: 0;}
 body.bui-enabled.is-phone .bui-sidebar-search-modes button {flex: 1 0 auto; min-height: 44px; padding-inline: 10px; border-radius: 22px;}
 @media (prefers-reduced-transparency: reduce) {
-  body.bui-enabled.is-mobile .bui-pages-toolbar button.bui-pages-search-button {backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--background-primary-alt);}
+  body.bui-enabled.is-mobile .bui-pages-header-actions {backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--background-primary-alt);}
 }
 .bui-pages-empty {padding: 24px 12px; text-align: center; color: var(--text-faint); line-height: 1.7;}
 .bui-pages-live {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;}
@@ -1946,6 +1972,8 @@ body.bui-enabled.is-phone .bui-sidebar-search-modes button {flex: 1 0 auto; min-
   .bui-page-actions {display: inline-flex;}
   .bui-page-sidebar .bui-page-actions button.bui-pages-icon-button {width: 32px; height: 36px;}
   .bui-page-row .bui-page-title {margin-inline-end: 28px;}
+  .bui-page-row:has(.bui-page-updated) {padding-inline-end: 40px;}
+  .bui-page-row:has(.bui-page-updated) .bui-page-title {margin-inline-end: 0;}
   .bui-page-row .bui-page-actions button:last-child:not(:first-child) {display: none;}
   .bui-page-sidebar .bui-page-favorite > button.bui-pages-icon-button {visibility: visible; width: 32px; height: 36px;}
   .bui-page-sidebar .bui-pages-section {min-height: 38px;}

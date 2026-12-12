@@ -19,6 +19,8 @@ function fixture(t, initialize = true) {
   for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md']) write(name, `Public ${name}\n`);
   write('src/main.ts', 'export const publicSource = true;\n');
   write('examples/vault/公开示例.md', '# Public example\n');
+  write('assets/fonts/LXGWWenKai-Regular.woff2', 'font fixture');
+  write('dist/folder/main.js', '/* folder build */');
   if (initialize) {
     git('init', '--quiet'); git('add', '.');
     git('-c', 'user.name=Package Test', '-c', 'user.email=package@example.invalid', 'commit', '--quiet', '-m', 'Public fixture');
@@ -53,8 +55,9 @@ test('packages only reviewed index content, including staged additions and Unico
   assert.deepEqual(Object.keys(examples), ['公开示例.md']);
   assert.equal(examples['公开示例.md'].text, '# Public example\n');
   const plugin = f.zip('nebula-focus-1.0.0.zip');
-  assert.deepEqual(Object.keys(plugin).sort(), ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md', 'main.js', 'manifest.json', 'styles.css'].map(name => `nebula-focus/${name}`).sort());
-  assert.equal(plugin['nebula-focus/main.js'].text, '/* compiled public plugin */');
+  assert.deepEqual(Object.keys(plugin).sort(), ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'README.md', 'LXGWWenKai-Regular.woff2', 'main.js', 'manifest.json', 'styles.css'].map(name => `nebula-focus/${name}`).sort());
+  assert.equal(plugin['nebula-focus/main.js'].text, '/* folder build */');
+  assert.equal(plugin['nebula-focus/LXGWWenKai-Regular.woff2'].text, 'font fixture');
   assert(!JSON.stringify({source, examples, plugin}).includes('PRIVATE'));
   const sums = readFileSync(path.join(f.root, 'dist/SHA256SUMS.txt'), 'utf8').trim().split('\n');
   assert.equal(sums.length, 3);
@@ -82,10 +85,10 @@ test('packaging fails closed without Git and rejects unstaged release metadata',
   const absent = fixture(t, false), missingGit = absent.run();
   assert.notEqual(missingGit.status, 0);
   assert.match(missingGit.stderr, /Git checkout/);
-  assert.equal(existsSync(path.join(absent.root, 'dist')), false);
+  assert.equal(existsSync(path.join(absent.root, 'dist/nebula-focus-1.0.0.zip')), false);
   const f = fixture(t);
   f.write('manifest.json', JSON.stringify({id: 'nebula-focus', version: '2.0.0'}));
   const changed = f.run(); assert.notEqual(changed.status, 0);
   assert.match(changed.stderr, /Stage the release asset changes.*manifest\.json/);
-  assert.equal(existsSync(path.join(f.root, 'dist')), false);
+  assert.equal(existsSync(path.join(f.root, 'dist/nebula-focus-2.0.0.zip')), false);
 });

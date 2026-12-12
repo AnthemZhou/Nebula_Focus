@@ -7,13 +7,20 @@ import type {RightWorkspaceController} from './right-workspace';
 import type {RibbonController} from './ribbon-controller';
 import type {RemindersController} from './reminders';
 import {SidebarSearchModal} from './sidebar-search';
-import {PageNode, PageTreeSettings, buildPageTree, filterPages, flattenPages, readPageTreeSettings,
-  importedPageLabel, pageOrderGroup, remapPageSettings, reorderPages, sourceId, validPageName} from './page-tree';
+import {PageNode, PageSort, PageTreeSettings, buildPageTree, filterPages, flattenPages, readPageTreeSettings,
+  importedPageLabel, pageOrderGroup, pageSortLabels, remapPageSettings, reorderPages, sourceId, validPageName} from './page-tree';
 
 export const PAGE_SIDEBAR_TYPE = 'nebula-pages';
 let nextViewId = 0;
 type PageNavigationState = {query: string; scroll: number; expanded: string[]; mobileQuery?: string};
 type SuspendedPage = {state: ViewState; navigation?: PageNavigationState};
+type SortSelection = Pick<PageTreeSettings, 'sort' | 'sortBeforeRecent'>;
+
+function activityStamp(time: Date, today: Date) {
+  if (time.toDateString() === today.toDateString()) return time.toTimeString().slice(0, 5);
+  const day = `${time.getMonth() + 1}/${time.getDate()}`;
+  return time.getFullYear() === today.getFullYear() ? day : `${time.getFullYear()}/${day}`;
+}
 
 export class PageSidebar extends Component {
   settings: PageTreeSettings;
@@ -28,6 +35,7 @@ export class PageSidebar extends Component {
   reminders?: RemindersController;
   readonly views = new Set<PageSidebarView>();
   private writes: Promise<unknown> = Promise.resolve();
+  private pendingSort?: SortSelection;
   private timer = 0;
   private startupTimer = 0;
   private stopped = false;
@@ -48,6 +56,7 @@ export class PageSidebar extends Component {
 
   get app() {return this.plugin.app;}
   get isEnabled() {return this.enabled && !this.stopped;}
+  get sort() {return this.pendingSort?.sort ?? this.settings.sort;}
   private treeCache?: PageNode[];
   private catalogs = new Map<string, Map<string,string>>();
 
@@ -105,7 +114,9 @@ export class PageSidebar extends Component {
 
   tree(includeHidden = false) {
     if (!includeHidden && this.treeCache) return this.treeCache;
-    const nodes = buildPageTree(this.app.vault.getRoot(), includeHidden ? {...this.settings, hiddenPaths:[]} : this.settings, {
+    const settings = {...this.settings, sort: this.sort};
+    if (includeHidden) settings.hiddenPaths = [];
+    const nodes = buildPageTree(this.app.vault.getRoot(), settings, {
       sources: root => this.sourceNames(root),
       page: path => {
         const file = this.app.vault.getAbstractFileByPath(path);
@@ -160,7 +171,10 @@ export class PageSidebar extends Component {
       this.schedule();
     };
     this.registerEvent(this.app.vault.on('create', file => changed(file.path)));
-    this.registerEvent(this.app.vault.on('modify', file => {if (file.name === 'schema.json') changed(file.path);}));
+    this.registerEvent(this.app.vault.on('modify', file => {
+      if (file.name === 'schema.json' || this.sort === 'modified' && file instanceof TFile &&
+          (file.extension === 'md' || file.extension === 'base' || this.settings.showAttachments)) changed(file.path);
+    }));
     this.registerEvent(this.app.metadataCache.on('changed', file => {
       if (/(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(file.basename)) this.schedule();
       for (const view of this.views) view.refreshIndexIcons(file);
@@ -267,14 +281,50 @@ export class PageSidebar extends Component {
     this.suspended.delete(leaf);
   }
 
-  update(change: (settings: PageTreeSettings) => PageTreeSettings): Promise<boolean> {
+  toggleActivity() {
+    const current = this.pendingSort ?? this.settings;
+    const previous = current.sortBeforeRecent === 'name' ? 'name' : 'manual';
+    return this.setSort(current.sort === 'modified' ? previous : 'modified');
+  }
+
+  async setSort(sort: PageSort) {
+    if (this.stopped) return false;
+    if (sort === this.sort) return true;
+    const selection: SortSelection = {sort};
+    if (sort === 'modified') selection.sortBeforeRecent = this.sort === 'name' ? 'name' : 'manual';
+    // A cloud-backed vault can keep the settings write waiting behind file reads.
+    // Display the latest selection while the queue persists changes in order.
+    this.pendingSort = selection;
+    this.treeCache = undefined;
+    this.refresh();
+    const saved = await this.update(state => {
+      // Skip superseded clicks and round trips to the already saved order.
+      if (selection !== this.pendingSort ||
+          (state.sort === sort && state.sortBeforeRecent === selection.sortBeforeRecent)) return null;
+      return {...state, ...selection};
+    }, false);
+    if (this.pendingSort === selection) {
+      this.pendingSort = undefined;
+      if (!saved && !this.stopped) {
+        this.treeCache = undefined;
+        this.refresh();
+      }
+    }
+    return saved;
+  }
+
+  update(change: (settings: PageTreeSettings) => PageTreeSettings | null, refresh = true): Promise<boolean> {
     const write = this.writes.then(async () => {
       if (this.stopped) return false;
-      const next = readPageTreeSettings(change(this.settings));
+      const changed = change(this.settings);
+      if (!changed) return true;
+      const next = readPageTreeSettings(changed);
       await this.save(next);
-      this.treeCache = undefined;
       this.settings = next;
-      if (!this.stopped) this.refresh();
+      if (refresh && !this.stopped) {
+        this.treeCache = undefined;
+        this.refresh();
+      }
       return true;
     }).catch(error => {this.failure('侧栏设置未能保存', error); return false;});
     this.writes = write;
@@ -405,6 +455,7 @@ export class PageSidebar extends Component {
 
 export class PageSidebarView extends ItemView {
   private search!: HTMLInputElement;
+  private activityButton!: HTMLButtonElement;
   private treeEl!: HTMLElement;
   private favoritesEl!: HTMLElement;
   private scrollEl!: HTMLElement;
@@ -456,7 +507,14 @@ export class PageSidebarView extends ItemView {
       toolbar.classList.add('bui-pages-mobile-header');
       toolbar.createSpan({cls: 'bui-pages-vault-name', text: this.app.vault.getName()});
     } else toolbar.classList.add('bui-pages-desktop-header');
-    this.iconButton(toolbar, 'search', '搜索页面', () => this.openSearch()).classList.add('bui-pages-search-button');
+    const actions = toolbar.createDiv({cls: 'bui-pages-header-actions'});
+    this.activityButton = this.iconButton(actions, 'history', '活动视图，按最近更新排序', () => {
+      void this.sidebar.toggleActivity();
+      this.scrollEl.scrollTop = 0;
+      this.liveEl.textContent = pageSortLabels[this.sidebar.sort];
+    });
+    this.activityButton.classList.add('bui-pages-activity-button');
+    this.iconButton(actions, 'search', '搜索页面', () => this.openSearch()).classList.add('bui-pages-search-button');
     toolbar.addEventListener('contextmenu', event => {event.preventDefault(); this.options(event);});
     this.contentEl.addEventListener('contextmenu', event => {
       const target = event.target as HTMLElement;
@@ -622,6 +680,7 @@ export class PageSidebarView extends ItemView {
     this.pageIcons.clear();
     if (this.closed || !this.treeEl || !this.sidebar.isEnabled) return;
     this.cancelDrag(); this.stopTitleMotions();
+    this.activityButton.setAttribute('aria-pressed', String(this.sidebar.sort === 'modified'));
     if (this.remindersLabel) this.remindersLabel.textContent = this.sidebar.reminderName?.() || '提醒事项';
     const activeElement = this.contentEl.ownerDocument.activeElement as HTMLElement | null;
     const focused = activeElement?.closest<HTMLElement>('.bui-page-row');
@@ -672,7 +731,7 @@ export class PageSidebarView extends ItemView {
 
   private expanded(node: PageNode) {return this.sidebar.settings.expanded.includes(node.id) || this.transientExpanded.has(node.id);}
 
-  private renderNodes(nodes: PageNode[], host: HTMLElement, depth: number, searching: boolean) {
+  private renderNodes(nodes: PageNode[], host: HTMLElement, depth: number, searching: boolean, today = new Date()) {
     nodes.forEach((node, index) => {
       const item = host.createDiv({cls: 'bui-page-item', attr: {role: 'none'}});
       const row = item.createDiv({cls: 'bui-page-row', attr: {role: 'treeitem', 'aria-level': String(depth + 1),
@@ -695,6 +754,10 @@ export class PageSidebarView extends ItemView {
       this.renderNodeIcon(row, node);
       const title = this.renderTitle(row, node.title);
       row.setAttribute('aria-labelledby', title.id);
+      if (this.sidebar.sort === 'modified' && node.modifiedTime) {
+        const time = new Date(node.modifiedTime);
+        row.createEl('time', {cls: 'bui-page-updated', text: activityStamp(time, today), attr: {datetime: time.toISOString()}});
+      }
       const actions = row.createSpan({cls: 'bui-page-actions'});
       this.pinButton(actions, node, -1);
       if (node.kind === 'page' || node.kind === 'folder') this.iconButton(actions, 'plus', '在 ' + node.title + ' 下新建页面', event => {
@@ -709,13 +772,13 @@ export class PageSidebarView extends ItemView {
       row.addEventListener('keydown', event => this.keydown(event, node, searching));
       row.addEventListener('focus', () => {for (const other of this.rows) other.el.tabIndex = other.el === row ? 0 : -1;});
       this.rows.push({node, el: row});
-      if (!searching && this.sidebar.settings.sort === 'manual') this.dragEvents(row, node);
+      if (!searching && this.sidebar.sort === 'manual') this.dragEvents(row, node);
       if (hasChildren && expanded) {
         const group = item.createDiv({cls: 'bui-page-children', attr: {role: 'group'}});
         // aria-owns associates the sibling group without nesting buttons in a treeitem's label.
         group.id = `bui-pages-${this.viewId}-${this.rows.length}`;
         row.setAttribute('aria-owns', group.id);
-        this.renderNodes(node.children, group, depth + 1, searching);
+        this.renderNodes(node.children, group, depth + 1, searching, today);
       }
     });
   }
@@ -1071,10 +1134,12 @@ export class PageSidebarView extends ItemView {
     this.creationMenu(menu);
     menu.addItem(item => item.setTitle('新建页面').setIcon('plus').onClick(() => this.sidebar.createPage()));
     menu.addSeparator();
-    menu.addItem(item => item.setTitle('手动排序（拖动或快捷键）').setChecked(this.sidebar.settings.sort === 'manual')
-      .onClick(() => {void this.sidebar.update(state => ({...state, sort: 'manual'}));}));
-    menu.addItem(item => item.setTitle('按名称排序').setChecked(this.sidebar.settings.sort === 'name')
-      .onClick(() => {void this.sidebar.update(state => ({...state, sort: 'name'}));}));
+    menu.addItem(item => item.setTitle('手动排序（拖动或快捷键）').setIcon('grip-vertical').setChecked(this.sidebar.sort === 'manual')
+      .onClick(() => {void this.sidebar.setSort('manual');}));
+    menu.addItem(item => item.setTitle(pageSortLabels.name).setIcon('arrow-down-a-z').setChecked(this.sidebar.sort === 'name')
+      .onClick(() => {void this.sidebar.setSort('name');}));
+    menu.addItem(item => item.setTitle(pageSortLabels.modified).setIcon('history').setChecked(this.sidebar.sort === 'modified')
+      .onClick(() => {void this.sidebar.setSort('modified');}));
     menu.addSeparator();
     menu.addItem(item => item.setTitle('显示附件').setChecked(this.sidebar.settings.showAttachments)
       .onClick(() => {void this.sidebar.update(state => ({...state, showAttachments: !state.showAttachments}));}));

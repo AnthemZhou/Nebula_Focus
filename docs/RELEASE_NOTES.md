@@ -1,19 +1,21 @@
-# Nebula Focus 1.7.0
+# Nebula Focus 1.8.0
 
 ## 中文
 
-- 在笔记上右键点击属性名称，即可选择「始终显示」「折叠时隐藏」或「始终隐藏」。点开「其他属性」可查看折叠字段，「管理隐藏属性」可恢复隐藏字段。同一导入数据库中的记录共用显示设置。
-- 从数据库里的公式结果打开编辑器，插入字段、查看语法高亮、预览结果并保存本地规则。公式结果支持文字颜色和背景色。
-- 侧栏为页面、数据库和文件夹显示对应图标，也能识别以 Markdown 保存的导入数据库首页。视图菜单突出显示当前视图。
-- 改进了窄分栏中的表格列宽、冻结列边界、日期选择和关联记录建议。桌面 CLI 可读取本地计算结果，支持通过配置的双向关联更新对应记录。
+- 点击侧栏放大镜旁的时钟，打开「活动视图」。每组中最近更新的条目排在前面，项目和文件夹会计入可见子项的更新时间。置顶顺序保持不变。再次点击时钟即可恢复原来的手动或名称排序。
+- 侧栏有足够空间时显示更新时间或日期。窄侧栏优先显示标题，手机上的时钟和搜索按钮有独立的点击区域。
+- 切换排序立即生效，偏好在后台保存。快速切换时跳过已过期的保存请求。保存失败时会提示并恢复上次保存的排序。
+- 启动时减少全库扫描。打开或嵌入数据库时再检查旧版财务视图，仍可用「转换旧版财务视图」命令一次检查整个库。
+- 手动安装包将霞鹜文楷单独存放，缩小启动脚本。三文件更新版继续内嵌字体，两种安装方式都支持离线使用。
 
-需要 Obsidian 1.14.5 或更高版本。手动安装请下载 `nebula-focus-1.7.0.zip`，解压到库的 `.obsidian/plugins/` 目录。升级时保留已有的 `data.json`。
+需要 Obsidian 1.14.5 或更高版本。手动安装请将 `nebula-focus-1.8.0.zip` 完整解压到库的 `.obsidian/plugins/` 目录，让 `LXGWWenKai-Regular.woff2` 与 `main.js` 位于同一文件夹。升级时保留已有的 `data.json`。
 
 ## English
 
-- Right-click a note property to keep it visible, fold it under the other properties, or hide it entirely. Hidden properties can be restored from the note. Records in the same imported database share their visibility settings.
-- Open the local formula editor from a calculated cell. Insert properties, read syntax highlighting, preview the result and save the rule. Formula results support text and background colors.
-- Sidebar icons distinguish notes, databases and folders, including imported database indexes stored as Markdown. The view menu highlights the current view.
-- This release improves column sizing in narrow panes, frozen column borders, date selection and relation suggestions. The desktop CLI can read local calculation results and update configured reciprocal relations.
+- Click the clock beside Search to open Activity view. Each group shows recent updates first. Projects and folders include their visible descendants’ latest edits. Pinned items keep their order. Click again to restore your manual or alphabetical order.
+- Rows show the last update time or date when space permits. Narrow sidebars give titles priority. On mobile, Activity and Search have separate touch targets.
+- Sorting takes effect immediately. Preferences save in the background, skipping superseded requests. If saving fails, the sidebar restores the last saved order and shows a notice.
+- Startup scans fewer files. Legacy finance views are checked when you open or embed a Base. Run the “转换旧版财务视图” command to check the entire vault.
+- The manual ZIP ships WenKai separately to reduce the startup script size. Three-file updates still embed the font. Both work offline.
 
-Requires Obsidian 1.14.5 or later. For manual installation, extract `nebula-focus-1.7.0.zip` into your vault’s `.obsidian/plugins/` directory. Keep your existing `data.json` when upgrading.
+Requires Obsidian 1.14.5 or later. For manual installation, extract the entire `nebula-focus-1.8.0.zip` into your vault’s `.obsidian/plugins/` directory. Keep `LXGWWenKai-Regular.woff2` next to `main.js` and preserve your existing `data.json` when upgrading.

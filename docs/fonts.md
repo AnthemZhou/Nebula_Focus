@@ -21,7 +21,7 @@
 - 字体：官方 **LXGW WenKai Regular 1.530**，字重 400。
 - 固定来源、提交、完整字形数量、原始与压缩文件校验值、可复现压缩步骤：见 [字体来源记录](../assets/fonts/README.md)。
 - 原始完整授权：见 [SIL Open Font License 1.1](../assets/fonts/OFL.txt)；主插件 GPL 授权不替代字体的 OFL 授权。
-- 完整 WOFF2 随 `main.js` 内嵌分发，无运行时下载、CDN 或系统字体安装依赖。标准 Obsidian 更新仍只需既有的 `main.js`、`manifest.json`、`styles.css`。
+- 手动安装包将完整 WOFF2 存放在 `main.js` 旁，三文件更新版将其内嵌到 `main.js`，无运行时下载、CDN 或系统字体安装依赖。标准 Obsidian 更新仍只需既有的 `main.js`、`manifest.json`、`styles.css`。
 - 字体授权全文也随构建写入 `main.js`，见 [第三方声明](../THIRD-PARTY-NOTICES.md)。
 
 ## 开发阶段验证记录（2026-11-12）
@@ -46,7 +46,7 @@ Settings → Nebula Focus → 字体 (Fonts) → 显示字体 (Display font) off
 
 The preference lives in `fontFamily` in plugin `data.json`. It does not change Markdown, `.base` files or Obsidian's native font settings. Native appearance and plugin unload restore the original fonts; a late asynchronous load cannot reactivate a disabled effect. Each window manages its own font, and table geometry is recalculated after switching.
 
-The bundled font is official **LXGW WenKai Regular 1.530**, weight 400. See the [font provenance](../assets/fonts/README.md) for pinned sources, hashes and reproducible compression, and [OFL.txt](../assets/fonts/OFL.txt) for its original license. The complete WOFF2 and license are embedded in `main.js`, so standard plugin updates need no extra asset, runtime network request or system-font installation. The font retains its OFL license separately from the plugin's GPL license.
+The bundled font is official **LXGW WenKai Regular 1.530**, weight 400. See the [font provenance](../assets/fonts/README.md) for pinned sources, hashes and reproducible compression, and [OFL.txt](../assets/fonts/OFL.txt) for its original license. The manual ZIP stores the WOFF2 next to `main.js`. Standard three-file updates embed the WOFF2 in `main.js`. Both builds include the license and work offline without system-font installation. The font retains its OFL license separately from the plugin's GPL license.
 
 ## Development verification record (2026-11-12)
 

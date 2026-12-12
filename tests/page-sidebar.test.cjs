@@ -1306,3 +1306,118 @@ test('search preserves page ancestry and nested bookmark groups without changing
     f.click(nested);await f.settle();assert.deepEqual(f.opens,[{path:'Home/Child.md',mode:false}]);
   }finally{f.close();}
 });
+
+test('recent sort persists from the menu and refreshes on edit while preserving pins and manual order', async () => {
+  const manual = ['Zebra.md', 'Alpha.md'];
+  const f = fixture({order: {'/': manual}, favorites: ['Alpha.md', 'Zebra.md']});
+  try {
+    const alpha = f.find('Alpha.md'), zebra = f.find('Zebra.md');
+    alpha.stat = {mtime: 200}; zebra.stat = {mtime: 100};
+    f.sidebar.onload(); await f.view.onOpen();
+    const pages = () => [...f.doc.querySelectorAll('.bui-page-row')].map(row => row.dataset.id).filter(id => manual.includes(id));
+    const choose = async title => {
+      f.doc.querySelector('.bui-pages-toolbar').dispatchEvent(new f.win.MouseEvent('contextmenu', {bubbles: true}));
+      f.menus.at(-1).items.find(item => item.title === title).click();
+      await f.settle();
+    };
+    assert.deepEqual(pages(), manual);
+    await choose('按最近更新排序');
+    const activity = f.doc.querySelector('.bui-pages-activity-button');
+    assert.equal(activity.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(pages(), ['Alpha.md', 'Zebra.md']);
+    assert.equal(f.writes.at(-1).sort, 'modified');
+    zebra.stat.mtime = 300;
+    f.app.vault.trigger('modify', zebra);
+    await new Promise(resolve => f.win.setTimeout(resolve, 90));
+    assert.deepEqual(pages(), manual);
+    await choose('手动排序（拖动或快捷键）');
+    assert.equal(activity.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(f.sidebar.settings.order['/'], manual);
+    assert.deepEqual(f.sidebar.settings.favorites, ['Alpha.md', 'Zebra.md']);
+  } finally {f.close();}
+});
+
+test('activity next to search toggles recent updates and restores the previous order on desktop and mobile', async () => {
+  for (const mobile of [false, true]) {
+    const f = fixture({sort: 'name', favorites: ['Alpha.md']}, true, {mobile});
+    try {
+      const now = new Date();
+      f.find('Zebra.md').stat = {mtime: now.getTime()};
+      f.find('Alpha.md').stat = {mtime: new Date(2020, 0, 5).getTime()};
+      f.sidebar.onload(); await f.view.onOpen();
+      const button = f.doc.querySelector('.bui-pages-activity-button');
+      const scroll = f.doc.querySelector('.bui-pages-scroll');
+      assert.equal(button.nextElementSibling, f.doc.querySelector('.bui-pages-search-button'));
+      assert.equal(button.getAttribute('aria-pressed'), 'false');
+      assert.equal(button.tabIndex, 0);
+      assert.match(f.doc.getElementById(button.getAttribute('aria-labelledby')).textContent, /最近更新/);
+      scroll.scrollTop = 200;
+      button.focus(); f.click(button); await f.settle();
+      assert.equal(f.doc.activeElement, button);
+      assert.equal(button.getAttribute('aria-pressed'), 'true');
+      assert.equal(scroll.scrollTop, 0);
+      assert.equal(f.writes.at(-1).sort, 'modified');
+      assert.equal(f.writes.at(-1).sortBeforeRecent, 'name');
+      assert.equal(f.doc.querySelector('.bui-pages-favorites time'), null);
+      const times = [...f.doc.querySelectorAll('.bui-page-row time')];
+      assert.deepEqual(times.map(t => t.textContent), [now.toTimeString().slice(0, 5), '2020/1/5']);
+      assert.equal(times[0].dateTime, now.toISOString());
+      assert.equal(f.collapsed(), 0);
+      assert.equal(f.modals.length, 0);
+      f.click(button); await f.settle();
+      assert.equal(f.sidebar.settings.sort, 'name');
+      assert.equal(f.doc.querySelector('.bui-page-row time'), null);
+      await f.settingTabs[0].setControlValue('sort', 'modified');
+      assert.equal(button.getAttribute('aria-pressed'), 'true');
+      f.failSave(); f.click(button); await f.settle();
+      assert.equal(button.getAttribute('aria-pressed'), 'true');
+      assert.equal(f.sidebar.settings.sort, 'modified');
+    } finally {f.close();}
+  }
+});
+
+test('recent order survives reopening and rapid toggles restore the prior sort', async () => {
+  const f = fixture({sort: 'modified', sortBeforeRecent: 'name'});
+  try {
+    await f.view.onOpen();
+    const button = f.doc.querySelector('.bui-pages-activity-button');
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    f.click(button); f.click(button); await f.settle();
+    assert.deepEqual(f.writes, [], 'a round trip before saving should not write to storage');
+    f.click(button); await f.settle();
+    assert.equal(f.sidebar.settings.sort, 'name');
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+  } finally {f.close();}
+});
+
+test('activity updates the list before slow storage completes and keeps the latest selection', async () => {
+  const f = fixture({sort: 'name'});
+  try {
+    f.find('Alpha.md').stat = {mtime: 100};
+    f.find('Zebra.md').stat = {mtime: 200};
+    await f.view.onOpen();
+    const button = f.doc.querySelector('.bui-pages-activity-button');
+    const pages = () => [...f.doc.querySelectorAll('.bui-page-row')].map(row => row.dataset.id)
+      .filter(id => id === 'Alpha.md' || id === 'Zebra.md');
+    const save = f.sidebar.save;
+    let release;
+    const blocked = new Promise(resolve => {release = resolve;});
+    f.sidebar.save = async state => {await blocked; await save(state);};
+    f.click(button);
+    assert.equal(button.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(pages(), ['Zebra.md', 'Alpha.md']);
+    await f.settle();
+    assert.equal(f.sidebar.settings.sort, 'name');
+    assert.equal(f.writes.length, 0);
+    f.click(button);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(pages(), ['Alpha.md', 'Zebra.md']);
+    f.click(button); f.click(button);
+    release(); await f.settle();
+    assert.deepEqual(f.writes.map(state => state.sort), ['modified', 'name']);
+    assert.equal(f.sidebar.settings.sort, 'name');
+    assert.equal(f.sidebar.settings.sortBeforeRecent, undefined);
+    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(pages(), ['Alpha.md', 'Zebra.md']);
+  } finally {f.close();}
+});
