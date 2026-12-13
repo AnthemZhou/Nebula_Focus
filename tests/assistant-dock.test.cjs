@@ -116,6 +116,27 @@ test('phone chat opens on a completed tap even when keyboard dismissal eats clic
   }finally{f.close();}
 });
 
+test('chat handles a tap on an inner icon even when the icon consumes pointer events',()=>{
+  const f=fixture();try {
+    const chat=f.doc.querySelector('[aria-label="查看 AI 对话"]');
+    const icon=chat.appendChild(f.doc.createElement('span'));
+    let capture;
+    chat.hasPointerCapture=()=>false;
+    chat.setPointerCapture=id=>{capture=id;};
+    f.input.focus();f.input.value='一\n二\n三';
+    for (const name of ['pointerdown','pointerup']) {
+      icon.addEventListener(name,e=>e.stopPropagation());
+      const ev=new f.win.MouseEvent(name,{bubbles:true,cancelable:true,clientX:15,clientY:15});
+      Object.defineProperties(ev,{pointerId:{value:17},pointerType:{value:'touch'}});
+      icon.dispatchEvent(ev);
+    }
+    icon.dispatchEvent(new f.win.MouseEvent('click',{bubbles:true,detail:1}));
+    assert.equal(capture,17);
+    assert.deepEqual(f.actions,['open']);
+    assert.equal(f.controller.state.draft,'一\n二\n三');
+  }finally{f.close();}
+});
+
 test('phone draft grows, shrinks and keeps its selection in older webviews',()=>{
   const f=fixture();try {
     Object.defineProperty(f.input,'scrollHeight',{get:()=>f.input.value.includes('\n')?68:44});

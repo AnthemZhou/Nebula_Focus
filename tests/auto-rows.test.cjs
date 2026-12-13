@@ -625,6 +625,22 @@ test('mobile auto-sized title columns fit the complete display name and respect 
     // Some native renderers have additional internal padding around the link.
     info.contentWidth = 138;
     assert.equal(info.getWidth(), 138 + 44 + 16 + 4 + 2);
+    const fullWidth = info.getWidth();
+    header.remove();
+    header.firstElementChild.style.removeProperty('--icon-xs');
+    widths.invalidate();
+    assert.equal(widths.refresh(view),false);
+    assert.equal(info.getWidth(),fullWidth,'scrolling past the title cannot rewrap the row');
+    header.firstElementChild.style.setProperty('--icon-xs','16px');
+    widths.clear();
+    host.createDiv=({cls})=>{const strip=doc.createElement('div');strip.className=cls;host.append(strip);return strip;};
+    header.firstElementChild.style.setProperty('--icon-xs','calc(16px * 1)');
+    header.firstElementChild.style.fontSize='16px';
+    widths.refresh(view);
+    assert.equal(info.getWidth(),fullWidth,'a table can also open with its title off screen');
+    assert.equal(header.isConnected,false);
+    assert.equal(host.querySelector('.bui-text-width-measure'),null);
+    host.prepend(header);
     info.customWidth = 90;
     assert.equal(info.getWidth(), 90);
     widths.refresh(view);
@@ -812,6 +828,43 @@ test('measurement clones keep native column widths when a narrow table is inside
     assert.equal(f.view.rows.every(row=>row.el.style.getPropertyValue('--bases-table-row-height')==='50px'),true);
     assert.equal(f.view.rows[0].cells[0].el.style.flex,'','native cell flex behavior stays untouched');
   }finally{f.close();}
+});
+
+test('mobile relation rows keep short links compact and reserve editor space only when active',()=>{
+  const dom=new JSDOM(`<body class="is-mobile bui-enabled"><div class="bases-tr">
+    <div class="bases-td bui-relation-property"><div class="bases-table-cell"><div class="multi-select-container">
+    <div class="multi-select-pill bui-relation-pill"><span class="bui-relation-link">示例项目 A</span><span class="multi-select-pill-remove-button">×</span></div>
+    <div class="multi-select-input" tabindex="0"></div></div></div></div></div>`);
+  try{
+    const doc=dom.window.document,style=doc.createElement('style');
+    style.textContent=require('node:fs').readFileSync('styles.css','utf8');
+    doc.head.append(style);
+    const row=doc.querySelector('.bases-tr'),cell=row.firstElementChild,inner=cell.firstElementChild;
+    const remove=doc.querySelector('.multi-select-pill-remove-button'),input=doc.querySelector('.multi-select-input');
+    const computed=node=>dom.window.getComputedStyle(node);
+    assert.equal(computed(remove).display,'none');
+    assert.equal(computed(input).position,'absolute');
+    assert.equal(computed(input.parentElement).alignContent,'center');
+    input.append(doc.createElement('br'));
+    assert.equal(computed(input).position,'absolute','WebKit empty line does not add a row');
+    input.focus();
+    assert.ok(cell.matches(':focus-within'));
+    // JSDOM caches computed styles across focus changes until the DOM mutates.
+    doc.head.append(style);
+    assert.notEqual(computed(remove).display,'none');
+    assert.notEqual(computed(input).position,'absolute');
+    input.blur();
+    cell.classList.add('bui-measuring-editor');
+    assert.notEqual(computed(remove).display,'none');
+    const adapter=new geometry.IdeaRowHeights();
+    inner.getBoundingClientRect=()=>({height:35});
+    assert.equal(adapter.readHeight(row,137),44);
+    inner.getBoundingClientRect=()=>({height:85});
+    assert.equal(adapter.readHeight(row,137),86);
+    doc.body.classList.remove('is-mobile');
+    inner.getBoundingClientRect=()=>({height:29});
+    assert.equal(adapter.readHeight(row,137),32);
+  }finally{dom.window.close();}
 });
 
 test('inert finance measurement distinguishes classifications and attachments from relation text',()=>{

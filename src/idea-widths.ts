@@ -97,6 +97,7 @@ function nativeCell(view: WidthView, property: string): IdeaCell | null {
 
 class TextMeasure {
   private span?: HTMLSpanElement;
+  private headerStrip?: HTMLElement;
   private fonts = new Map<Element, string[]>();
   constructor(private doc: Document, private cache: Map<string, number>) {}
 
@@ -136,7 +137,20 @@ class TextMeasure {
   }
 
   width(text: string, reference: Element): number {return this.widest([text], reference);}
-  destroy() {this.span?.remove();}
+  // Bases can start with the last headers detached. Give those headers the
+  // table's real font, icon and padding without moving any native controls.
+  headerSample(host: HTMLElement, header?: IdeaCell): IdeaCell | undefined {
+    if (!header?.el || header.el.isConnected || !header.innerEl) return header;
+    if (!this.headerStrip) {
+      this.headerStrip = host.createDiv({cls: 'bases-thead bui-text-width-measure'});
+      this.headerStrip.inert = true;
+    }
+    const el = header.el.cloneNode(true) as HTMLElement;
+    this.headerStrip.append(el);
+    const innerEl = el.querySelector<HTMLElement>('.bases-table-header-label') ?? el.firstElementChild;
+    return {el, innerEl: isHtmlElement(innerEl) ? innerEl : el};
+  }
+  destroy() {this.span?.remove(); this.headerStrip?.remove();}
 }
 
 export class IdeaColumnWidths {
@@ -177,11 +191,20 @@ export class IdeaColumnWidths {
     const fontKey = `${this.revision}|${css.font}|${css.letterSpacing}|${host.ownerDocument.body.className}`;
     try {
       const profile = tableProfile(view);
-      const titles = host.ownerDocument.body.matches('.is-mobile, .bui-touch') ? tableTitleProfiles(view) : [];
+      const mobile = host.ownerDocument.body.matches('.is-mobile, .bui-touch');
+      const titles = mobile ? tableTitleProfiles(view) : [];
       for (const property of view.data.properties ?? []) {
         const sample = nativeCell(view, property), cell = sample?.el;
         const info = view.columnInfo?.[property];
         if (!widthInfo(info)) continue;
+        let patch = state.patches.get(property);
+        const nativeHeader = view.header.cells.find((cell: IdeaCell) => cell.prop === property);
+        // A scroll can recycle both the title renderer and its header. Detached
+        // controls lose their computed styles, artificially narrowing the title
+        // and making the longer rows jump to two lines while off screen.
+        if (mobile && patch?.info === info && nativeHeader?.el && !nativeHeader.el.isConnected) {
+          present.add(property); continue;
+        }
         const labels = new Set<string>();
         const title = titles.find(item => item.titleColumn === property);
         const names = new Set<string>();
@@ -199,24 +222,27 @@ export class IdeaColumnWidths {
         }
         const relation = isTableRelationProperty(profile, property, cell, linkedValues);
         const contentMinimum = !relation && isTableTagProperty(profile, property);
-        const header = view.header.cells.find((cell: IdeaCell) => cell.prop === property);
-        const label = header?.el?.querySelector('.bases-table-header-name')?.textContent ?? '';
+        const label = nativeHeader?.el?.querySelector('.bases-table-header-name')?.textContent ?? '';
         const kind = cell?.querySelector('.bases-table-cell')?.getAttribute('data-property-type') ?? '';
         const picker = !!cell && supportsIdeaTagCell(view, sample, property.slice(5), cell);
-        const titleLink = names.size ? cell?.querySelector<HTMLElement>('.bui-idea-title, .internal-link, .metadata-input-longtext') : null;
+        const titleLink = names.size && cell?.isConnected ? cell.querySelector<HTMLElement>('.bui-idea-title, .internal-link, .metadata-input-longtext') : null;
         const key = JSON.stringify([fontKey, label, kind, picker, relation, contentMinimum,
           host.classList.contains('bui-ideas-base'), [...labels].sort(), [...names], titleLink?.className, view.data.properties?.[0] === property]);
-        let patch = state.patches.get(property);
         if (patch?.info === info && state.keys.get(property) === key) {present.add(property); continue;}
         if (!host.getBoundingClientRect().width) {if (patch) present.add(property); continue;}
-        const minimum = this.minimum(view, property, measure, [...labels], contentMinimum);
+        const header = mobile ? measure.headerSample(host, nativeHeader) : nativeHeader;
+        const minimum = this.minimum(view, property, measure, [...labels], contentMinimum, header);
         if (!minimum) {if (patch) present.add(property); continue;}
         let preferred = 0, decoration = 0;
         if (names.size && header?.innerEl) {
           const win = host.ownerDocument.defaultView!;
           const headerLabel = header.el?.querySelector('.bases-table-header-label') ?? header.innerEl;
           const headerStyle = win.getComputedStyle(headerLabel);
-          const iconWidth = pixels(headerStyle.getPropertyValue('--icon-xs'));
+          // Mobile themes can expose --icon-xs as calc(18px * scale). Reading
+          // that token as a number drops the icon whenever the title is virtual.
+          const iconWidth = pixels(headerStyle.getPropertyValue('--icon-xs')) ||
+            headerLabel.querySelector('.bases-table-header-icon')?.getBoundingClientRect().width ||
+            pixels(headerStyle.fontSize);
           const gap = pixels(headerStyle.columnGap) || pixels(css.getPropertyValue('--size-4-1'));
           const menuWidth = view.data.properties?.[0] === property ? pixels(css.getPropertyValue('--bui-touch-target')) : 0;
           decoration = iconWidth + gap + menuWidth;
@@ -257,8 +283,7 @@ export class IdeaColumnWidths {
     return changed;
   }
 
-  private minimum(view: WidthView, property: string, measure: TextMeasure, labels: string[], contentMinimum: boolean): number {
-    const header = view.header.cells.find((cell: IdeaCell) => cell.prop === property);
+  private minimum(view: WidthView, property: string, measure: TextMeasure, labels: string[], contentMinimum: boolean, header?: IdeaCell): number {
     const headerName = header?.el?.querySelector<HTMLElement>('.bases-table-header-name');
     const label = header?.innerEl;
     if (!header?.el || !headerName || !label) return 0;

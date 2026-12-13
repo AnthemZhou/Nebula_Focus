@@ -232,7 +232,13 @@ test('phone prompts only insert an editable draft and do not overwrite or send i
   try {
     f.controller.open();
     const modal = f.controller.modal;
-    modal.modalEl = doc.body.createDiv(); modal.contentEl = modal.modalEl.createDiv();modal.setTitle=()=>{};
+    doc.body.className = 'is-phone';
+    doc.head.createEl('style',{text:require('node:fs').readFileSync('styles.css','utf8')});
+    const layer=doc.body.createDiv({cls:'modal-container'});
+    modal.modalEl = layer.createDiv({cls:'modal'}); modal.contentEl = modal.modalEl.createDiv();modal.setTitle=()=>{};
+    const close=modal.modalEl.createDiv({cls:'modal-header-button mod-raised clickable-icon'});
+    let closed=0;
+    modal.close=()=>{closed++;};
     modal.onOpen();
     const prompts = doc.querySelectorAll('.bui-ai-prompts button');
     assert.equal(prompts.length,3);
@@ -244,11 +250,34 @@ test('phone prompts only insert an editable draft and do not overwrite or send i
     const original = modal.input.value;
     prompts[1].click();
     assert.equal(modal.input.value, original);
+    modal.input.dispatchEvent(new dom.window.CompositionEvent('compositionstart'));
+    modal.input.value = original + 'zhong';
+    modal.input.dispatchEvent(new dom.window.Event('input'));
+    modal.render();
+    assert.equal(modal.input.value,original+'zhong','refresh preserves the active IME candidate');
+    modal.input.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',ctrlKey:true}));
+    modal.sendButton.click();
+    assert.equal(f.controller.state.draft,original);
+    assert.equal(f.requests.length,0);
+    modal.input.value = original + '中文';
+    modal.input.dispatchEvent(new dom.window.CompositionEvent('compositionend'));
+    assert.equal(f.controller.state.draft,original+'中文');
+    modal.input.value += '\n二\n三';
+    for (const type of ['pointerdown','pointerup']) close.dispatchEvent(new dom.window.MouseEvent(type,{bubbles:true}));
+    assert.equal(closed,1);
+    assert.notEqual(doc.activeElement,modal.input);
+    assert.equal(f.controller.state.draft,original+'中文\n二\n三');
     modal.input.value = ''; modal.input.dispatchEvent(new dom.window.Event('input'));
     assert.ok(modal.sendButton.disabled);
     f.controller.busy=true; modal.renderStatus();
     assert.equal(modal.sendButton.getAttribute('aria-label'),'停止');
     assert.equal(modal.sendButton.disabled,false);
     assert.equal(f.requests.length,0);
+    // During native dismissal only the child moves. The remaining wrapper
+    // must reveal the previous page for the full duration of the slide.
+    modal.modalEl.style.transform='translateY(100%)';
+    const css=dom.window.getComputedStyle(layer);
+    assert.equal(css.backgroundColor,'rgba(0, 0, 0, 0)');
+    assert.equal(css.paddingTop,'0px');
   } finally {dom.window.close();}
 });

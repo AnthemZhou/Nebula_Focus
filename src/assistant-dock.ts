@@ -4,20 +4,31 @@ import type {RecordingAssistant} from './assistant';
 /** On iOS, dismissing the keyboard can consume click. Handle a stationary
  * release for chat navigation only. Leave submission and pickers on click. */
 export function supportPhoneNavigation(button: HTMLElement, navigate: () => void) {
+  button.classList.add('bui-ai-navigation');
   let press: {id: number; x: number; y: number; at: number} | undefined;
   let skipClick = false;
   const moved = (event: PointerEvent) => press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10;
   button.addEventListener('pointerdown', event => {
     skipClick = event.button === 0 && event.isPrimary !== false;
     press = skipClick ? {id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp} : undefined;
-  });
-  button.addEventListener('pointermove', event => {if (moved(event)) press = undefined;});
-  button.addEventListener('pointercancel', () => {press = undefined;});
+    if (!press) return;
+    // Keep a tap on the icon attached to the button even if WebKit loses
+    // focus or replaces an SVG path between press and release.
+    if (button.hasPointerCapture && !button.hasPointerCapture(event.pointerId)) {
+      try {button.setPointerCapture(event.pointerId);} catch { /* Pointer already released. */ }
+    }
+    if (event.pointerType === 'touch') event.preventDefault();
+  }, true);
+  button.addEventListener('pointermove', event => {if (moved(event)) press = undefined;}, true);
+  button.addEventListener('pointercancel', () => {press = undefined;}, true);
   button.addEventListener('pointerup', event => {
     const tap = press && press.id === event.pointerId && !moved(event) && event.timeStamp - press.at < 600;
     press = undefined;
-    if (tap && button.isConnected) navigate();
-  });
+    if (tap && button.isConnected) {
+      event.stopPropagation();
+      navigate();
+    }
+  }, true);
   button.addEventListener('click', event => {
     // Keyboard and accessibility activation do not have a pointer sequence.
     if (skipClick && event.detail > 0) {event.preventDefault(); event.stopImmediatePropagation();}

@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.10.0](https://img.shields.io/badge/version-1.10.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.10.0)
+[![Version 1.10.1](https://img.shields.io/badge/version-1.10.1-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.10.1)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -22,7 +22,7 @@
 
 从现有库开始，或单独选用[项目跟踪](examples/vault/Projects)、[内容排期](examples/vault/Content)、[想法收集](examples/vault/Bases)和[收支管理](examples/vault/Finance)示例。[模板说明](examples/README.md)列出了各自所需的文件。安装插件不会导入示例。
 
-> 1.10.0 新增[视图统计](docs/view-statistics.md)。手机上轻点「待处理」可收起整组提醒，给表格留出更多空间。
+> 1.10.1 修复了 iPhone 关闭 AI 对话时的短暂白屏。手机表格的短关联名称在列宽足够时保持单行，横向滚动时行高更稳定。
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -44,7 +44,7 @@
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.10.0.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.10.1.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/README.md)。
@@ -144,7 +144,7 @@ One set of notes can power several views. Track estimated hours by project phase
 
 Start with existing notes or choose a [project tracker](examples/vault/Projects), [publishing calendar](examples/vault/Content), [idea inbox](examples/vault/Bases) or [cash flow example](examples/vault/Finance). The [template guide](examples/README.md) lists the files to copy. Installing the plugin leaves all examples out of your vault.
 
-> Version 1.10.0 adds [view statistics](docs/view-statistics.md). On phones, tap the pending count to collapse reminders and make room for your tables.
+> Version 1.10.1 fixes a brief blank screen when closing AI chat on iPhone. Short links stay on one line when space allows, and row heights stay more consistent as you scroll sideways.
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -166,7 +166,7 @@ Opening a note can reuse an existing Base or create an [automatic view](docs/aut
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.10.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.10.1.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/README.md) in a separate test vault.

@@ -396,6 +396,8 @@ export class IdeaRowHeights {
       const target = Array.from(row.children).find(el => (el as HTMLElement).dataset.property === prop);
       if (cell.contains(active)) {
         const clone = cell.cloneNode(true) as HTMLElement;
+        // Mirror the native relation controls that occupy space only in edit mode.
+        clone.classList.add('bui-measuring-editor');
         // Inert clones cannot match :focus. Preserve the live editor's focus
         // typography and padding without touching the real input or its caret.
         const edit = clone.querySelector<HTMLElement>('[contenteditable="true"], [contenteditable="plaintext-only"], input, textarea');
@@ -488,7 +490,8 @@ export class IdeaRowHeights {
   }
   private readHeight(row: HTMLElement, width: number): number {
     const scale = row.getBoundingClientRect().width / width || 1;
-    return Math.ceil(Math.max(32, ...Array.from(row.children).map(cell => {
+    const minimum = row.ownerDocument.body.matches('.is-mobile, .bui-touch') ? 44 : 32;
+    return Math.ceil(Math.max(minimum, ...Array.from(row.children).map(cell => {
       if (cell.getAttribute('data-bui-cell-wrap') === 'false') return 0;
       const inner = cell.querySelector<HTMLElement>('.bases-table-cell');
       return (inner?.getBoundingClientRect().height ?? 0) / scale + 1;

@@ -1,7 +1,7 @@
 {
   "id": "nebula-focus",
   "name": "Nebula Focus",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "minAppVersion": "1.14.5",
   "description": "Organize Markdown notes, build custom Bases views and capture records with optional AI assistance.",
   "author": "Shengyu Zhou",

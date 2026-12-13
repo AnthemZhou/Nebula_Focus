@@ -223,6 +223,7 @@ class AssistantSettings extends Modal {
 }
 class AssistantModal extends Modal {
   input?: HTMLTextAreaElement;
+  private composing = false;
   private messages!: HTMLElement;
   private renderedCount = 0;
   private attachmentList!: HTMLElement;
@@ -234,8 +235,14 @@ class AssistantModal extends Modal {
   onOpen() {
     this.modalEl.classList.add('bui-ai-modal'); this.setTitle('AI 记录');
     if (Platform.isPhone) {
-      const close = this.modalEl.querySelector<HTMLElement>('.modal-close-button');
-      if (close) supportPhoneNavigation(close, () => this.close());
+      // Recent Obsidian builds use the generic header control for the close icon.
+      const close = this.modalEl.querySelector<HTMLElement>(':scope > .modal-close-button, :scope > .modal-header-button:not(.mod-start)');
+      if (close) supportPhoneNavigation(close, () => {
+        // Commit a pending IME candidate before the modal detaches its textarea.
+        this.input?.blur();
+        if (this.input && !this.controller.state.busy) this.controller.setDraft(this.input.value);
+        this.close();
+      });
     }
     const toolbar = this.contentEl.createDiv({cls: 'bui-ai-toolbar'});
     this.clearButton = this.button(toolbar, '新对话', 'message-square-plus', () => this.controller.clear());
@@ -245,17 +252,21 @@ class AssistantModal extends Modal {
     this.attachmentList = this.contentEl.createDiv({cls: 'bui-ai-attachments'});
     const compose = this.contentEl.createDiv({cls: 'bui-ai-compose'});
     this.input = compose.createEl('textarea', {attr: {rows: Platform.isPhone ? '1' : '3', placeholder: '想记录或更新什么？', 'aria-label': '消息'}});
-    this.input.addEventListener('input', () => {
-      this.controller.setDraft(this.input!.value);
+    const updateDraft = () => {
+      if (!this.input) return;
+      if (!this.composing) this.controller.setDraft(this.input.value);
       this.updateComposer();
-    });
-    this.input.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {event.preventDefault(); void this.controller.send();}});
+    };
+    this.input.addEventListener('compositionstart', () => {this.composing = true;});
+    this.input.addEventListener('compositionend', () => {this.composing = false; updateDraft();});
+    this.input.addEventListener('input', updateDraft);
+    this.input.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !this.composing) {event.preventDefault(); void this.controller.send();}});
     this.input.addEventListener('paste', event => {const files = Array.from(event.clipboardData?.files ?? []); if (files.length) {event.preventDefault(); this.controller.addFiles(files);}});
     const actions = compose.createDiv({cls: 'bui-ai-actions'}), picker = actions.createEl('input', {attr: {type: 'file', accept: 'image/*', multiple: ''}});
     picker.hidden = true;
     picker.addEventListener('change', () => {this.controller.addFiles(Array.from(picker.files ?? [])); picker.value = '';});
     this.attachButton = this.button(actions, '添加截图', 'image-plus', () => picker.click());
-    this.sendButton = this.button(actions, '发送', 'arrow-up', () => {if (this.controller.state.busy) this.controller.cancel(); else void this.controller.send();});
+    this.sendButton = this.button(actions, '发送', 'arrow-up', () => {if (this.controller.state.busy) this.controller.cancel(); else if (!this.composing) void this.controller.send();});
     this.sendButton.classList.add('mod-cta'); this.render();
   }
   private button(parent: HTMLElement, label: string, icon: string, run: () => void) {
@@ -270,7 +281,12 @@ class AssistantModal extends Modal {
     this.messages.classList.toggle('has-draft', !!this.input.value || busy);
     sizePhoneDraft(this.input);
   }
-  render() {if (!this.input) return; this.input.value = this.controller.state.draft; this.renderMessages(); this.renderAttachments(); this.renderStatus();}
+  render() {
+    if (!this.input) return;
+    const {draft} = this.controller.state;
+    if (!this.composing && this.input.value !== draft) this.input.value = draft;
+    this.renderMessages(); this.renderAttachments(); this.renderStatus();
+  }
   renderMessages() {
     if (!this.messages) return;
     const {bubbles} = this.controller.state;

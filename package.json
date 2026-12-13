@@ -1,6 +1,6 @@
 {
   "name": "nebula-focus",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "description": "Organize Markdown notes, build custom Bases views and capture records with optional AI assistance.",
   "main": "main.js",
   "license": "GPL-3.0-only",

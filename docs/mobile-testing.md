@@ -8,12 +8,16 @@
 
 On an iPhone 16 Pro Max in dark mode, collapsing the two pending tasks brought all six sample rows above the dock. Mirroring confirmed the database menu, recent sorting, attachment menu and draft retention across the three-line dock and chat. Test drafts were cleared without sending or saving. All 952 automated tests passed, including navigation when focus changes. This run used a hardware keyboard and did not cover the Chinese software keyboard or light mode.
 
-### 下次真机复测 / Next device check
+### 手机复测 / Device follow-up — 2026-12-13 (1.10.1)
 
-- [ ] 在 iPhone 上用中文软键盘输入三行草稿。保持键盘打开，轻点一次气泡中心，确认对话框打开且草稿完整。继续输入后轻点一次关闭按钮中心，确认底栏保留草稿、键盘收起，且没有发送。最后清空测试草稿。
-- [ ] 切换浅色模式，检查待办折叠、表格末行和 AI 按钮的可读性，完成后恢复原主题。
+- [x] 用户在手机上使用中文软键盘输入三行，确认切换对话、返回底栏、保留草稿和收起键盘正常。镜像中核对了三行中文并清空测试草稿，没有发送。用户反馈点 × 后短暂白屏，镜像也复现了这个问题。
+- [x] 浅色模式下展开、收起待办，检查标签、长标题、表格末行和 AI 按钮。收起后六条记录和新增入口均可见。
+- [x] 在 WebKit 中对比相同列宽下的短关联名、长名称及空编辑器占位换行。137 像素宽的短关联名单行显示，手动收窄至 100 像素仍允许换行。两种主题下分别用 0 和 330 像素的键盘高度核对对话框安全区及关闭时的背景。
+- [x] 重启 Obsidian 加载修复版后，在真机镜像中检查横滑到最右侧的分组表格。深浅色下三条记录均约 45 像素高，关联图标和短名称单行居中。点 × 后保留了原页面和横向位置，没有再观察到整屏空白。浅色下分别检查了带草稿和空草稿的返回。已清空测试文字，恢复「跟随系统」。镜像偶尔需要重试点击，修复版的复测使用镜像键盘。
 
-The final tap handling change still needs an on-device check. With the Chinese software keyboard open, switch between the dock and chat with one tap each way. Check draft retention, keyboard dismissal and light-mode readability. Clear the test draft without sending it and restore the original theme.
+Direct touch confirmed three lines of Chinese input, chat switching, draft retention and keyboard dismissal. The user also reported a white flash on close, reproduced in Mirroring. The draft was cleared without sending. Light mode showed all six rows and the add action after task collapse. WebKit coverage includes short and wrapped links, empty editor placeholders, both themes and two keyboard heights.
+
+After restarting Obsidian with the fix, iPhone Mirroring showed three rows about 45 CSS pixels high at the right edge of the grouped table in both themes. Each short link and its icon were centered on one line. Closing the chat returned to the same scroll position with no visible blank screen. Light mode was checked with and without a draft. Some mirrored clicks needed a retry. This follow-up used the mirrored keyboard. The test draft was cleared and Follow system restored.
 
 ## 直接新建页面 / Direct new-page creation — 2026-11-14 (unreleased)
 
