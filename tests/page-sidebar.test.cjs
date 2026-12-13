@@ -466,6 +466,29 @@ test('non-file content never selects or auto-expands plain folders with an undef
   }
 });
 
+test('page switches reuse the tree index without revisiting collapsed branches and replace it when visibility changes', async () => {
+  const f = fixture({favorites: ['Home.md']});
+  try {
+    await f.view.onOpen();
+    const home = f.sidebar.tree().find(node => node.id === 'Home');
+    const children = home.children;
+    let traversals = 0;
+    Object.defineProperty(home, 'children', {get() {traversals++; return children;}});
+    for (const path of ['Alpha.md', 'Zebra.md', 'Home.md']) {
+      f.setActive(path);
+      f.view.syncActivePage();
+    }
+    assert.equal(traversals, 0);
+    assert.ok(f.doc.querySelector('.bui-page-favorite[data-id="Home"].is-active'));
+    await f.sidebar.update(state => ({...state, hiddenPaths: ['Home', 'Home.md']}));
+    assert.equal(f.doc.querySelector('.is-active'), null);
+    await f.sidebar.update(state => ({...state, hiddenPaths: []}));
+    f.setActive('Home/Child.md');
+    f.view.syncActivePage();
+    assert.equal(f.row('Home/Child.md').getAttribute('aria-selected'), 'true');
+  } finally {f.close();}
+});
+
 test('hidden pages disappear from tree, search and favorites, and return without losing preferences', async () => {
   const f = fixture({favorites: ['Home', 'Alpha.md'], hiddenPaths: ['Home', 'Home.md', 'Alpha.md'], expanded: ['Home'], futurePreference: 'keep'});
   try {
@@ -1073,13 +1096,14 @@ test('pending body and bookmark searches survive category round trips and comple
     mode('文件列表'); mode('直接搜索'); mode('书签'); mode('文件列表');
     await new Promise(resolve => setTimeout(resolve, 170)); await f.settle();
     assert.deepEqual(f.reads, startedReads, 'revisiting a pending category must not restart its request');
-    for (const [path, resolve] of bodies) resolve(path === 'Alpha.md' ? '这里包含异步正文内容。' : '');
+    for (const [path, resolve] of bodies) resolve(path === 'Home/Child.md' ? '这里包含异步正文内容。' : '');
     finishBookmarks(JSON.stringify({items: [{type: 'file', path: 'Home/Child.md', title: '异步正文书签'}]}));
     await f.settle();
     assert.equal(modal.contentEl.querySelector('.is-body-match'), null);
     assert.doesNotMatch(modal.contentEl.textContent, /异步正文书签/, 'background completions cannot leak into the file category');
     mode('直接搜索');
-    assert.equal(modal.contentEl.querySelector('.is-body-match .bui-sidebar-search-title').textContent, 'Alpha');
+    assert.equal(modal.contentEl.querySelector('.is-body-match .bui-sidebar-search-title').textContent, 'Child');
+    assert.equal(modal.contentEl.querySelector('.is-body-match').style.getPropertyValue('--bui-search-depth'), '1');
     assert.doesNotMatch(modal.contentEl.textContent, /正在查找正文/);
     mode('书签');
     assert.equal(modal.contentEl.querySelector('.bui-sidebar-search-title').textContent, '异步正文书签');
@@ -1115,6 +1139,79 @@ test('query changes and vault or metadata updates invalidate cached search categ
     mode('标签'); assert.deepEqual(titles(), ['#新标签']);
     modal.close(); assert.equal(listenerCount(), baseline, 'closing search removes its source-change listeners');
     f.app.vault.trigger('modify', f.find('Alpha.md')); await f.settle(); assert.equal(modal.contentEl.childElementCount, 0);
+  } finally {f.close();}
+});
+
+test('large direct searches render in batches, keep all titles searchable and reuse the tree until a source change', async () => {
+  const f = fixture();
+  try {
+    const Folder = f.find('Home').constructor, File = f.find('Alpha.md').constructor;
+    const files = Array.from({length: 150}, (_, i) => new File('Archive/Item ' + i + '.md'));
+    f.root.children.push(new Folder('Archive', files));
+    const tree = f.sidebar.tree.bind(f.sidebar);
+    let builds = 0;
+    f.sidebar.tree = hidden => {if (hidden) builds++; return tree(hidden);};
+    await f.view.onOpen();
+    f.click(f.doc.querySelector('.bui-pages-search-button'));
+    const modal = f.modals.at(-1), input = modal.contentEl.querySelector('input');
+    const results = () => [...modal.contentEl.querySelectorAll('.bui-sidebar-search-result')];
+    const search = value => {input.value = value; input.dispatchEvent(new f.win.Event('input'));};
+    assert.equal(modal.contentEl.querySelector('h3').textContent, '页面 · 154');
+    const size = results().length;
+    assert.ok(size > 0 && size < 154);
+    const more = modal.contentEl.querySelector('.bui-sidebar-search-section button:last-child');
+    more.focus(); f.click(more);
+    assert.equal(f.doc.activeElement, results()[size]);
+    search('Item 149');
+    assert.equal(results().length, 1);
+    assert.match(results()[0].textContent, /Item 149/);
+    assert.equal(builds, 1);
+    const added = new File('New.md');
+    f.root.children.push(added); f.app.vault.trigger('create', added);
+    search('New');
+    assert.equal(builds, 2);
+    f.click(results()[0]); await f.settle();
+    assert.deepEqual(f.opens, [{path: 'New.md', mode: false}]);
+  } finally {f.close();}
+});
+
+test('scrolling loads more mobile results once, preserves cached rows, and disconnects observers on query change and close', async () => {
+  const f = fixture(undefined, true, {mobile: true});
+  try {
+    const observers = [];
+    f.win.IntersectionObserver = class {
+      constructor(callback) {this.callback = callback; observers.push(this);}
+      observe(target) {this.target = target;}
+      unobserve(target) {if (this.target === target) this.target = undefined;}
+      disconnect() {this.disconnected = true;}
+    };
+    const Folder = f.find('Home').constructor, File = f.find('Alpha.md').constructor;
+    const entries = Array.from({length: 150}, (_, i) => new File('Group/Entry ' + i + '.md'));
+    f.root.children.push(new Folder('Group', entries));
+    await f.view.onOpen();
+    f.click(f.doc.querySelector('.bui-pages-search-button'));
+    const modal = f.modals.at(-1), input = modal.contentEl.querySelector('input');
+    const results = () => [...modal.contentEl.querySelectorAll('.bui-sidebar-search-result')];
+    const mode = label => f.click([...modal.contentEl.querySelectorAll('.bui-sidebar-search-modes button')].find(b => b.textContent === label));
+    const first = observers[0], initial = results().length;
+    const hit = {target: first.target, isIntersecting: true};
+    first.callback([hit]); first.callback([hit]);
+    const loaded = results();
+    assert.equal(loaded.length, initial * 2);
+    mode('标签'); mode('直接搜索');
+    assert.equal(results()[initial], loaded[initial]);
+    const stale = {target: first.target, isIntersecting: true};
+    input.value = 'Entry'; input.dispatchEvent(new f.win.Event('input'));
+    assert.equal(first.disconnected, true);
+    first.callback([stale]);
+    assert.equal(results().length, initial);
+    const current = observers.at(-1);
+    for (let i = 0; current.target && i < 5; i++) current.callback([{target: current.target, isIntersecting: true}]);
+    assert.equal(results().length, entries.length);
+    assert.equal(new Set(results().map(row => row.textContent)).size, entries.length);
+    f.click(results().at(-1)); await f.settle();
+    assert.equal(current.disconnected, true);
+    assert.deepEqual(f.opens, [{path: 'Group/Entry 149.md', mode: false}]);
   } finally {f.close();}
 });
 

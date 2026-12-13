@@ -14,7 +14,7 @@ export class MobileAssistantDock {
   private picker: HTMLInputElement;
   private composing = false;
   private closeMenu?: () => void;
-  constructor(readonly host: HTMLElement, private controller: RecordingAssistant) {
+  constructor(public host: HTMLElement, private controller: RecordingAssistant) {
     const doc = host.ownerDocument;
     this.surface = doc.createElement('div'); this.surface.className = 'bui-ai-dock-host mod-raised';
     this.root = doc.createElement('div'); this.root.className = 'bui-ai-dock';
@@ -45,21 +45,35 @@ export class MobileAssistantDock {
     this.sendButton.className = 'bui-ai-dock-send';
     this.picker = doc.createElement('input'); this.picker.type = 'file'; this.picker.accept = 'image/*'; this.picker.multiple = true; this.picker.hidden = true;
     this.picker.addEventListener('change', () => {
+      if (!this.isConnected) return;
       const files = Array.from(this.picker.files ?? []); this.picker.value = ''; this.closeMenu?.();
       if (files.length) {controller.addFiles(files); controller.open();}
     });
     this.picker.addEventListener('cancel', () => this.closeMenu?.());
     this.root.append(this.picker); this.surface.append(this.root);
-    host.after(this.surface); host.classList.add('bui-ai-docked');
-    const syncMotion = () => {
-      for (const property of ['transform', 'transition']) {
-        const value = host.style.getPropertyValue(property);
-        if (this.surface.style.getPropertyValue(property) !== value) this.surface.style.setProperty(property, value);
-      }
-    };
+    host.after(this.surface);
     const Observer = doc.defaultView?.MutationObserver;
-    if (Observer) {this.motionObserver = new Observer(syncMotion); this.motionObserver.observe(host, {attributes: true, attributeFilter: ['style']});}
-    syncMotion(); this.render();
+    if (Observer) this.motionObserver = new Observer(() => this.syncMotion());
+    this.bindHost(host); this.render();
+  }
+  // The app can rebuild the native bar while a keyboard composition is active.
+  // Reconnect only its motion source, leaving the live textarea in place.
+  bindHost(host: HTMLElement) {
+    if (host !== this.host) {
+      this.closeMenu?.();
+      this.motionObserver?.disconnect();
+      this.host.classList.remove('bui-ai-docked');
+      this.host = host;
+    }
+    host.classList.add('bui-ai-docked');
+    this.motionObserver?.observe(host, {attributes: true, attributeFilter: ['style']});
+    this.syncMotion();
+  }
+  private syncMotion() {
+    for (const property of ['transform', 'transition']) {
+      const value = this.host.style.getPropertyValue(property);
+      if (this.surface.style.getPropertyValue(property) !== value) this.surface.style.setProperty(property, value);
+    }
   }
   get isConnected() {return this.surface.isConnected;}
   private submit() {

@@ -119,14 +119,19 @@ function markdownTarget(text: string, start: number): {target: string; end: numb
   return text[cursor] === ')' ? {target: unescapeTarget(target), end: cursor + 1} : null;
 }
 
-/** Read facts from the same file snapshot, rather than combining a new mtime
- * with an older metadata-cache parse during file-open/synchronization. */
-export function noteSource(content: string): {properties: Record<string, unknown>; bases: string[]; inlineBase: boolean} {
+/** Schema inference only needs the header, even for records with long bodies. */
+export function noteHeader(content: string) {
   const info = getFrontMatterInfo(content);
   const parsed: unknown = info.exists ? parseYaml(info.frontmatter) : {};
   if (parsed !== null && (typeof parsed !== 'object' || Array.isArray(parsed))) throw new Error('笔记属性需要是键值格式');
-  const properties = (parsed ?? {}) as Record<string, unknown>;
-  const {text, inlineBase} = outsideCode(content.slice(info.contentStart));
+  return {properties: (parsed ?? {}) as Record<string, unknown>, contentStart: info.contentStart};
+}
+
+/** Read facts from the same file snapshot, rather than combining a new mtime
+ * with an older metadata-cache parse during file-open/synchronization. */
+export function noteSource(content: string): {properties: Record<string, unknown>; bases: string[]; inlineBase: boolean} {
+  const {properties, contentStart} = noteHeader(content);
+  const {text, inlineBase} = outsideCode(content.slice(contentStart));
   const bases = new Set<string>();
   const add = (target: string, wiki: boolean) => {
     let link = (wiki ? target.split('|')[0] : target).split('#')[0].trim();

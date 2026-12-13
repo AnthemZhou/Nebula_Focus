@@ -461,6 +461,7 @@ export class PageSidebarView extends ItemView {
   private scrollEl!: HTMLElement;
   private liveEl!: HTMLElement;
   private nodes: PageNode[] = [];
+  private nodeIndex = new Map<string, PageNode>();
   private rows: {node: PageNode; el: HTMLElement}[] = [];
   private pageIcons = new Map<string, HTMLElement[]>();
   private pointerDrag?: {pointerId: number; source: PageNode; row: HTMLElement; x: number; y: number; pinned: boolean;
@@ -633,41 +634,56 @@ export class PageSidebarView extends ItemView {
     if (path !== this.highlightedPath) this.revealActive(path);
   }
 
+  // A merged folder note is addressed by its folder in the tree and by its
+  // file in workspace events. Index both once per tree, including collapsed rows.
+  private syncTree() {
+    const nodes = this.sidebar.tree();
+    if (nodes === this.nodes) return false;
+    this.nodes = nodes;
+    this.nodeIndex.clear();
+    for (const node of flattenPages(nodes)) {
+      this.nodeIndex.set(node.id, node);
+      if (node.filePath && node.filePath !== node.id) this.nodeIndex.set(node.filePath, node);
+    }
+    return true;
+  }
+
   revealActive(path?: string) {
     if (this.closed || !this.treeEl || !this.sidebar.isEnabled) return;
     this.highlightedPath = path;
-    const nodes = flattenPages(this.sidebar.tree());
-    let expand = false;
-    let node = path ? nodes.find(item => item.filePath === path) : undefined;
+    let render = this.syncTree();
+    let node = path ? this.nodeIndex.get(path) : undefined;
     while (node) {
-      const parent: PageNode | undefined = nodes.find(item => item.id === node?.parent);
+      const parent = this.nodeIndex.get(node.parent);
       if (!parent) break;
-      if (!this.expanded(parent)) expand = true;
+      if (!this.expanded(parent)) render = true;
       this.transientExpanded.add(parent.id); node = parent;
     }
-    if (expand || this.nodes !== this.sidebar.tree()) this.render();
+    if (render) this.render();
     else this.selectVisible(path);
   }
 
   private selectVisible(path?: string) {
     const current = this.lastOpenedEntry?.path === path ? this.lastOpenedEntry : undefined;
     const pinned = [...this.favoritesEl.querySelectorAll<HTMLElement>('.bui-page-favorite')];
-    const visible = this.rows.find(r => r.node.filePath === path && path !== undefined);
-    const favorite = path ? this.favoriteNodes().find(n => n.filePath === path && pinned.some(r => r.dataset.id === n.id)) : undefined;
-    const inFavorites = !!favorite && (current?.favorite ?? true);
-    const id = inFavorites ? favorite.id : visible?.node.id;
+    const visible = path ? this.rows.find(r => r.node.filePath === path) : undefined;
+    const node = path ? this.nodeIndex.get(path) : undefined;
+    const inFavorites = !!node && (current?.favorite ?? true) && pinned.some(r => r.dataset.id === node.id);
+    const id = inFavorites ? node.id : visible?.node.id;
+    const previous = this.activeEntry;
     this.activeEntry = id ? {id, favorite:inFavorites} : undefined;
-    for (const {node,el} of this.rows) {
-      const selected = !inFavorites && node.id === id;
-      if (el.classList.contains('is-active') !== selected) {
-        el.classList.toggle('is-active', selected);
-        el.setAttribute('aria-selected', String(selected));
-      }
+    if (previous && !previous.favorite && (inFavorites || previous.id !== id)) {
+      const old = this.rows.find(r => r.node.id === previous.id)?.el;
+      old?.classList.remove('is-active');
+      old?.setAttribute('aria-selected', 'false');
     }
-    const selectedRow = this.rows.find(r => r.node.id === id);
-    if (selectedRow && !this.treeEl.contains(this.contentEl.ownerDocument.activeElement)) {
+    if (visible && !inFavorites) {
+      visible.el.classList.add('is-active');
+      visible.el.setAttribute('aria-selected', 'true');
+    }
+    if (visible && !this.treeEl.contains(this.contentEl.ownerDocument.activeElement)) {
       const old = this.treeEl.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
-      if (old !== selectedRow.el) {if (old) old.tabIndex = -1; selectedRow.el.tabIndex = 0;}
+      if (old !== visible.el) {if (old) old.tabIndex = -1; visible.el.tabIndex = 0;}
     }
     for (const row of pinned) {
       const selected = inFavorites && row.dataset.id === id;
@@ -686,15 +702,16 @@ export class PageSidebarView extends ItemView {
     const focused = activeElement?.closest<HTMLElement>('.bui-page-row');
     const focusId = focused && this.treeEl.contains(focused) ? focused.dataset.id : undefined;
     const scroll = this.scrollEl.scrollTop;
-    this.nodes = this.sidebar.tree();
+    this.syncTree();
     const query = this.search.value.trim();
     const visible = filterPages(this.nodes, query);
     const favorites = query ? [] : this.favoriteNodes();
     const activePath = this.currentPagePath();
     const current = activePath && this.lastOpenedEntry?.path === activePath ? this.lastOpenedEntry : undefined;
-    const currentExists = current && (current.favorite ? favorites : flattenPages(visible)).some(node => node.id === current.id);
     const pinnedActive = activePath ? favorites.find(node => node.filePath === activePath) : undefined;
-    const treeActive = activePath ? flattenPages(visible).find(node => node.filePath === activePath) : undefined;
+    let treeActive = activePath ? this.nodeIndex.get(activePath) : undefined;
+    if (treeActive && query) treeActive = flattenPages(visible).find(node => node.filePath === activePath);
+    const currentExists = current && (current.favorite ? pinnedActive : treeActive)?.id === current.id;
     // A pinned shortcut and its original row refer to one page. Only the
     // successful navigation source is selected, never both copies at once.
     this.activeEntry = currentExists ? {id: current.id, favorite: current.favorite}
@@ -849,8 +866,8 @@ export class PageSidebarView extends ItemView {
   private stopTitleMotions() {for (const label of this.titleMotions.keys()) this.stopTitleMotion(label);}
 
   private favoriteNodes() {
-    const all = flattenPages(this.nodes), seen = new Set<string>();
-    return this.sidebar.settings.favorites.map(id => all.find(node => node.id === id || node.filePath === id))
+    const seen = new Set<string>();
+    return this.sidebar.settings.favorites.map(id => this.nodeIndex.get(id))
       .filter((node): node is PageNode => {
         if (!node || seen.has(node.id)) return false;
         seen.add(node.id); return true;
@@ -996,7 +1013,7 @@ export class PageSidebarView extends ItemView {
   private siblings(node: PageNode) {
     const group = node.parent === this.app.vault.getRoot().path
       ? this.nodes.filter(item => node.kind === 'database' ? item.kind === 'database' : item.kind !== 'database' && !!item.folderPath === !!node.folderPath)
-      : flattenPages(this.nodes).find(item => item.id === node.parent)?.children ?? [];
+      : this.nodeIndex.get(node.parent)?.children ?? [];
     return group.filter(item => pageOrderGroup(item) === pageOrderGroup(node));
   }
 
@@ -1005,7 +1022,7 @@ export class PageSidebarView extends ItemView {
     if (!order) return;
     void this.sidebar.update(state => {
       // Reorder only this visual group; retain hidden and other-group positions.
-      const all = node.parent === this.app.vault.getRoot().path ? this.nodes : flattenPages(this.nodes).find(item => item.id === node.parent)?.children ?? [];
+      const all = node.parent === this.app.vault.getRoot().path ? this.nodes : this.nodeIndex.get(node.parent)?.children ?? [];
       const previous = [...new Set([...(state.order[node.parent] ?? []).map(id =>
         all.find(item => item.id === id || item.filePath === id)?.id ?? id), ...all.map(item => item.id)])];
       let next = 0;

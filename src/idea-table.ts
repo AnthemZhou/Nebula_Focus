@@ -45,6 +45,7 @@ export function ideaTone(text: string, property: string): string {
 
 export class IdeaTables {
   private decorated = new Map<HTMLElement, Decoration>();
+  private palettes = new WeakMap<HTMLElement, {source: string; colors: Map<string, Record<string, string>>}>();
   private semanticContainers = new Map<HTMLElement, boolean>();
   private relationContainers = new Map<HTMLElement, boolean>();
   private views = new Set<HTMLElement>();
@@ -58,28 +59,30 @@ export class IdeaTables {
     const roots = Array.from(root.querySelectorAll<HTMLElement>('.bases-view[data-view-type]'));
     if ((root as Node).nodeType === 1 && (root as HTMLElement).matches('.bases-view[data-view-type]')) roots.unshift(root as HTMLElement);
     for (const view of roots) {
-      if (enhancedTable(view)) {
-        views.add(view); view.classList.add('bui-ideas-base'); this.refreshFooter(view);
+      const enhanced = enhancedTable(view);
+      if (enhanced) {
+        views.add(view); view.classList.toggle('bui-ideas-base', true); this.refreshFooter(view);
       }
       const tags = configuredTags(view);
       for (const field of view.querySelectorAll<HTMLElement>(
         '.bases-td[data-property], .bases-cards-property[data-property], .bases-kanban-card-property[data-property], .bui-field[data-property]')) {
         const property = field.dataset.property ?? '';
-        if (!field.matches('.bui-attachment-column, .bui-title-column') && containsRelationLink(field) &&
-            (semanticProperty(property) || tags.has(property) || enhancedTable(view) && property.startsWith('note.'))) {
+        const kind = semanticProperty(property), tagged = tags.has(property);
+        if ((kind || tagged || enhanced && property.startsWith('note.')) &&
+            !field.matches('.bui-attachment-column, .bui-title-column') && containsRelationLink(field)) {
           this.markRelation(field, relations); this.decorateRelations(field, current); continue;
         }
-        if (semanticProperty(property) === 'relation' && !tags.has(property)) continue;
-        if ((!tags.has(property) && !semanticProperty(property)) || field.querySelector('.bases-table-header')) continue;
+        if ((!tagged && kind !== 'classification') || field.querySelector('.bases-table-header')) continue;
         this.markContainer(field, containers);
         this.decorateValues(field, property.replace(/^note\./, ''), current);
       }
     }
     for (const field of root.querySelectorAll<HTMLElement>('.metadata-property[data-property-key]')) {
       const property = field.dataset.propertyKey ?? '';
-      if (!semanticProperty(property)) continue;
+      const kind = semanticProperty(property);
+      if (!kind) continue;
       if (containsRelationLink(field)) {this.markRelation(field, relations); this.decorateRelations(field, current); continue;}
-      if (semanticProperty(property) === 'relation') continue;
+      if (kind === 'relation') continue;
       this.markContainer(field, containers);
       this.decorateValues(field, property, current);
     }
@@ -97,19 +100,30 @@ export class IdeaTables {
         }
       }
     }
-    const within = (el: HTMLElement) => !scoped || !el.isConnected || (root as Node).contains(el);
-    for (const [el, original] of this.decorated) if (within(el) && !current.has(el)) this.restore(el, original);
-    for (const [el, present] of this.semanticContainers) if (within(el) && !containers.has(el)) this.restoreContainer(el, present);
-    for (const [el, present] of this.relationContainers) if (within(el) && !relations.has(el)) this.restoreRelation(el, present);
-    for (const view of this.views) if (within(view) && !views.has(view)) {view.classList.remove('bui-ideas-base'); this.views.delete(view);}
-    for (const view of this.footers.keys()) if (within(view) && !views.has(view)) this.removeFooter(view);
+    // A workspace scan visits each window separately. Do not strip tag styles
+    // and footers from other windows while refreshing this one.
+    const within = (el: HTMLElement) => !el.isConnected || (scoped ? root.contains(el) : el.ownerDocument === doc);
+    this.prune(within, current, containers, relations, views);
     for (const view of views) this.views.add(view);
+  }
+
+  forget(doc: Document) {
+    this.prune(el => el.ownerDocument === doc);
+  }
+
+  private prune(within: (el: HTMLElement) => boolean, current?: Set<HTMLElement>, containers?: Set<HTMLElement>,
+    relations?: Set<HTMLElement>, views?: Set<HTMLElement>) {
+    for (const [el, original] of this.decorated) if (!current?.has(el) && within(el)) this.restore(el, original);
+    for (const [el, present] of this.semanticContainers) if (!containers?.has(el) && within(el)) this.restoreContainer(el, present);
+    for (const [el, present] of this.relationContainers) if (!relations?.has(el) && within(el)) this.restoreRelation(el, present);
+    for (const view of this.views) if (!views?.has(view) && within(view)) {view.classList.remove('bui-ideas-base'); this.views.delete(view);}
+    for (const view of this.footers.keys()) if (!views?.has(view) && within(view)) this.removeFooter(view);
   }
 
   private markContainer(el: HTMLElement, current: Set<HTMLElement>) {
     current.add(el);
     if (!this.semanticContainers.has(el)) this.semanticContainers.set(el, el.classList.contains('bui-semantic-property'));
-    el.classList.add('bui-semantic-property');
+    el.classList.toggle('bui-semantic-property', true);
   }
 
   private restoreContainer(el: HTMLElement, present: boolean) {
@@ -120,7 +134,7 @@ export class IdeaTables {
   private markRelation(el: HTMLElement, current: Set<HTMLElement>) {
     current.add(el);
     if (!this.relationContainers.has(el)) this.relationContainers.set(el, el.classList.contains('bui-relation-property'));
-    el.classList.add('bui-relation-property');
+    el.classList.toggle('bui-relation-property', true);
   }
 
   private restoreRelation(el: HTMLElement, present: boolean) {
@@ -165,13 +179,28 @@ export class IdeaTables {
 
   private decorate(el: HTMLElement, value: string, property: string, current: Set<HTMLElement>) {
     this.addClasses(el, 'tag', ['bui-native-tag', 'bui-semantic-tag'], current);
-    let override: string | undefined;
-    try {
-      const colors: unknown = JSON.parse(el.closest<HTMLElement>('[data-bui-tag-colors]')?.dataset.buiTagColors ?? '{}');
-      if (colors && typeof colors === 'object' && property in colors)
-        override = cleanTagColors((colors as Record<string, unknown>)[property])[value];
-    } catch { /* Unknown preferences keep the deterministic default palette. */ }
-    el.setAttribute('data-bui-tone', override ?? ideaTone(value, property));
+    const palette = this.palette(el, property);
+    const tone = palette && Object.hasOwn(palette, value) ? palette[value] : ideaTone(value, property);
+    if (el.dataset.buiTone !== tone) el.dataset.buiTone = tone;
+  }
+
+  private palette(el: HTMLElement, property: string) {
+    const host = el.closest<HTMLElement>('[data-bui-tag-colors]');
+    const source = host?.dataset.buiTagColors;
+    if (!host || !source || source === '{}') return;
+    let cached = this.palettes.get(host);
+    if (cached?.source !== source) {
+      const colors = new Map<string, Record<string, string>>();
+      try {
+        const parsed: unknown = JSON.parse(source);
+        if (parsed && typeof parsed === 'object') {
+          for (const [key, entries] of Object.entries(parsed)) colors.set(key, cleanTagColors(entries));
+        }
+      } catch { /* Unknown preferences keep the deterministic default palette. */ }
+      cached = {source, colors};
+      this.palettes.set(host, cached);
+    }
+    return cached.colors.get(property);
   }
 
   private addClasses(el: HTMLElement, kind: Decoration['kind'], classes: string[], current: Set<HTMLElement>) {
@@ -181,7 +210,8 @@ export class IdeaTables {
     if (!this.decorated.has(el)) this.decorated.set(el, {tone: el.getAttribute('data-bui-tone'), className: el.getAttribute('class'), added: new Set(), kind});
     const original = this.decorated.get(el)!;
     for (const name of classes) {
-      if (!el.classList.contains(name)) original.added.add(name);
+      if (el.classList.contains(name)) continue;
+      original.added.add(name);
       el.classList.add(name);
     }
   }
@@ -270,11 +300,6 @@ export class IdeaTables {
   }
 
   clear() {
-    for (const [el, original] of this.decorated) this.restore(el, original);
-    for (const [el, present] of this.semanticContainers) this.restoreContainer(el, present);
-    for (const [el, present] of this.relationContainers) this.restoreRelation(el, present);
-    for (const view of this.views) view.classList.remove('bui-ideas-base');
-    this.views.clear();
-    for (const view of this.footers.keys()) this.removeFooter(view);
+    this.prune(() => true);
   }
 }

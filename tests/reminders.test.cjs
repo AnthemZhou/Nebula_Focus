@@ -296,3 +296,32 @@ test('a failed native header refresh does not misreport an already-saved rename 
     assert.equal(await f.controller.setOpenOnStartup(false),true);assert.equal(headers,1,'ordinary preferences never re-enter header refresh');
   }finally{await f.close();}
 });
+
+test('index completion preserves unchanged focused tasks while picking up newly indexed files',async()=>{
+  const f=fixture();try{
+    f.put('Indexed.md','- [ ] Existing',taskCache());
+    f.put('Later.md','- [ ] Found later');f.metadata.delete('Later.md');
+    f.controller.onload();const view=await f.mount();await f.flush();
+    const button=view.contentEl.querySelector('.nf-reminder-row');
+    button.focus();assert.equal(f.doc.activeElement,button);
+    f.emit('metadata','resolved');await f.flush();
+    assert.deepEqual(f.reads,['Indexed.md']);assert.equal(f.doc.activeElement,button);
+    f.metadata.set('Later.md',taskCache());f.emit('metadata','resolved');await f.flush();
+    assert.deepEqual(f.reads,['Indexed.md','Later.md']);assert.match(view.contentEl.textContent,/Found later/);
+    const row=view.contentEl.querySelector('.nf-reminder-row');
+    f.controller.displayedDay='2000-01-01';await f.controller.refresh();
+    assert(!row.isConnected);assert.deepEqual(f.reads,['Indexed.md','Later.md']);
+    assert.deepEqual(f.fileWrites,[]);
+  }finally{await f.close();}
+});
+
+test('a replacement file with the same path, size and timestamp gets fresh reminders',async()=>{
+  const f=fixture();try{
+    f.put('Task.md','- [ ] Old',taskCache());
+    f.controller.onload();const view=await f.mount();await f.flush();
+    f.put('Task.md','- [ ] New',taskCache());
+    f.emit('metadata','resolved');await f.flush();
+    assert.deepEqual(f.reads,['Task.md','Task.md']);assert.match(view.contentEl.textContent,/New/);
+    assert.doesNotMatch(view.contentEl.textContent,/Old/);
+  }finally{await f.close();}
+});

@@ -75,3 +75,28 @@ test('same timestamp and size edits to another input stop a pending write',async
   await assert.rejects(refreshRuleProperties(x.app,x.rules),/已更新 0 条/);
   assert.deepEqual(x.state.writes,[]);assert.equal(fm(x.contents.get(x.payment)).Amount,8);
 });
+
+test('each scope check looks up rules once per folder and rechecks ownership before writing',async()=>{
+  const x=setup(),vault=x.app.vault,lookup=vault.getFileByPath;
+  const nestedRules='Book/shared/nebula-notion-rules.json';
+  let probes=0;
+  vault.getFileByPath=path=>{if(path===nestedRules) probes++;return lookup(path);};
+  x.put('Book/shared/_archive.md','---\ninvalid\n---\n');
+  for(let i=0;i<100;i++) x.put('Book/shared/'+i+'.md','---\nname: example\n---\n');
+  x.put('Book/shared/.hidden.md','---\ninvalid\n---\n');
+  x.state.before=()=>x.put(nestedRules,'{}');
+  await assert.rejects(refreshRuleProperties(x.app,x.rules),/已更新 0 条/);
+  assert.deepEqual(x.state.writes,[]);
+  assert.equal(probes,3,'initial scan, preflight and first write independently resolve the folder');
+});
+
+test('switching nested rule ownership with the same number of notes still stops the batch',async()=>{
+  const x=setup(),vault=x.app.vault,lookup=vault.getFileByPath;
+  x.put('Book/local/A.md','---\nname: example\n---\n');
+  x.state.before=()=>{
+    x.put('Book/local/nebula-notion-rules.json','{}');
+    vault.getFileByPath=path=>path==='Book/inner/nebula-notion-rules.json'?null:lookup(path);
+  };
+  await assert.rejects(refreshRuleProperties(x.app,x.rules),/已更新 0 条/);
+  assert.deepEqual(x.state.writes,[]);
+});

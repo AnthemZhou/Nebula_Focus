@@ -55,6 +55,16 @@ test('choosing screenshots opens the existing chat with the same draft and attac
   }finally{f.close();}
 });
 
+test('a late picker result cannot reopen chat after the dock was destroyed', () => {
+  const f = fixture(); try {
+    const picker = f.doc.querySelector('input[type=file]');
+    Object.defineProperty(picker, 'files', {value: [new f.win.File(['image'], 'receipt.png')]});
+    f.dock.destroy();
+    picker.dispatchEvent(new f.win.Event('change'));
+    assert.deepEqual(f.actions, []);
+  } finally {f.close();}
+});
+
 test('screenshot picker opens synchronously from the menu click and outside pointer closes it',()=>{
   const f=fixture();try {
     let picked=0;f.doc.querySelector('input[type=file]').click=()=>picked++;

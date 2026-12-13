@@ -23,11 +23,25 @@ export function readRuleDocument(text: string) {
 }
 export function readSources(text: string): RuleSources {return readRuleDocument(text).sources;}
 
-export function ruleScope(app: App, rules: TFile) {
+export function ruleScope(app: App, rules: TFile, folders?: Map<string, boolean>) {
   const prefix = rules.path.slice(0,-RULES_FILE.length);
-  return (file: TFile) => file.path.startsWith(prefix) &&
-    !file.path.slice(prefix.length).split('/').some(p => p.startsWith('_') || p.startsWith('.')) &&
-    findRules(app,file.path)?.path === rules.path;
+  return ({path}: TFile) => {
+    if (!path.startsWith(prefix) || /(?:^|\/)[_.]/.test(path.slice(prefix.length))) return false;
+    if (!folders) return findRules(app,path)?.path === rules.path;
+    const folder = path.slice(0, path.lastIndexOf('/') + 1);
+    let included = folders.get(folder);
+    if (included === undefined) {
+      included = findRules(app,path)?.path === rules.path;
+      folders.set(folder, included);
+    }
+    return included;
+  };
+}
+
+// Cache folder ownership only during this synchronous pass. A nested rules
+// file may appear or disappear while a batch is waiting for a vault write.
+export function ruleFiles(app: App, rules: TFile) {
+  return app.vault.getMarkdownFiles().filter(ruleScope(app, rules, new Map()));
 }
 export function resolveRuleLink(app: App, ref: string, row: RuleRow) {
   const link = /^\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(ref);
@@ -37,9 +51,7 @@ export function resolveRuleLink(app: App, ref: string, row: RuleRow) {
 export async function loadRuleWorkspace(app: App, rules: TFile) {
   const sources = readSources(await app.vault.cachedRead(rules));
   const rows = new Map<string, RuleRow>();
-  const inScope = ruleScope(app, rules);
-  for (const file of app.vault.getMarkdownFiles()) {
-    if (!inScope(file)) continue;
+  for (const file of ruleFiles(app, rules)) {
     const properties = app.metadataCache.getFileCache(file)?.frontmatter;
     if (properties && typeof properties.nf_source_collection === 'string' && Object.hasOwn(sources, properties.nf_source_collection)) {
       rows.set(file.path, {key: file.path, source: properties.nf_source_collection, properties});

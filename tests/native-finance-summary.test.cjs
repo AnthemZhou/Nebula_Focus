@@ -16,6 +16,8 @@ function fixture() {
   const dom = new JSDOM('<main><div id="root"></div></main>');
   dom.window.document.win = dom.window;
   dom.window.createEl = tag => dom.window.document.createElement(tag);
+  dom.window.createSpan = () => dom.window.createEl('span');
+  dom.window.createDiv = () => dom.window.createEl('div');
   dom.window.createFragment = () => dom.window.document.createDocumentFragment();
   const root = dom.window.document.getElementById('root');
   const metadata = {};
@@ -161,4 +163,25 @@ test('multiple native tables remain isolated, clear removes all owned nodes, and
   f.view.queryData.data[0].getValue = () => {throw new Error('Query updating');};
   assert.doesNotThrow(() => f.summary.refresh(f.view, f.root));
   assert.equal(f.root.previousElementSibling, null);
+});
+
+test('column chart uses the filtered query, a signed scale, and exact group sums without replacing the editable table', () => {
+  const f = fixture();
+  f.settings.showSummaries = false;
+  f.settings.nebulaChart = {type: 'column', x: 'note.月份', y: 'note.金额', aggregate: 'sum', caption: '范围'};
+  const row = (x, y) => f.entry('row', y, '收入', 'CNY', {'note.月份': x});
+  const entries = [row('02', -0.3), row('01', 0.1), row('01', 0.2), row('03', 0), row('04', null), row('', 5)];
+  f.refresh(entries);
+  const figure = f.root.previousElementSibling, chart = figure.querySelector('.nf-column-chart');
+  assert.equal(chart.style.getPropertyValue('--nf-zero'), '50%');
+  assert.deepEqual(Array.from(chart.children, point => point.textContent), ['010.30', '02−0.30', '030.00']);
+  assert.match(f.text(), /范围 · 2 条/);
+  f.refresh(entries);
+  assert.equal(chart, figure.querySelector('.nf-column-chart'));
+  f.refresh([row('03', 0)]);
+  assert.equal(figure.querySelector('.nf-column-bar').style.getPropertyValue('--nf-height'), '0%');
+  f.settings.nebulaChart = undefined;
+  f.refresh(entries);
+  assert.equal(f.root.previousElementSibling, null);
+  assert.ok(f.root.isConnected);
 });

@@ -2,14 +2,14 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {buildSync} = require('esbuild');
 const code = buildSync({entryPoints: ['src/assistant.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian']}).outputFiles[0].text;
-function fixture(http, initial) {
+function fixture(http, initial, image = {}) {
   let stored = initial ?? {endpoint: 'https://example.test/v1', model: 'vision-tools', secretId: 'test-key'};
   const secrets = new Map([['test-key', 'private-api-key']]), notices = [], requests = [];
   const app = {vault: {getName: () => 'Vault'}, secretStorage: {getSecret: id => secrets.get(id), setSecret: (id, key) => secrets.set(id, key)}};
   const mod = {exports: {}};
   class Component {}
   class Modal {open() {} close() {}}
-  new Function('require', 'module', 'exports', 'window', code)(() => ({Component, Modal, setIcon: (el, icon) => el.dataset.icon = icon, Notice: class {constructor(text) {notices.push(text);}}, requestUrl: async options => {requests.push(options); return http(options);}}), mod, mod.exports, {setTimeout, clearTimeout});
+  new Function('require', 'module', 'exports', 'window', 'Image', 'createEl', code)(() => ({Component, Modal, setIcon: (el, icon) => el.dataset.icon = icon, Notice: class {constructor(text) {notices.push(text);}}, requestUrl: async options => {requests.push(options); return http(options);}}), mod, mod.exports, {setTimeout, clearTimeout}, image.Image, image.createEl);
   const controller = new mod.exports.RecordingAssistant({app}, {handle: async () => ({ok: true, result: {}})}, () => stored, async config => {stored = config;});
   return {controller, app, secrets, notices, requests, config: () => stored};
 }
@@ -117,4 +117,99 @@ test('phone keyboard detaching the native navbar never removes the focused AI in
     f.controller.refreshDock(doc, false);
     assert.equal(doc.querySelector('.bui-ai-dock'), null); assert.equal(native.classList.contains('bui-ai-docked'), false);
   } finally {f.controller.clearDocks(); dom.window.close();}
+});
+
+test('replacing native navigation preserves IME focus, tracks the new bar and recovers a removed surface', async () => {
+  const {JSDOM} = require('jsdom');
+  const dom = new JSDOM('<body class="is-phone"><div class="mobile-navbar"></div></body>');
+  const doc = dom.window.document, old = doc.querySelector('.mobile-navbar');
+  const f = fixture(async () => {throw Error('typing must not send');});
+  try {
+    f.controller.refreshDock(doc, true);
+    const input = doc.querySelector('textarea'), surface = doc.querySelector('.bui-ai-dock-host');
+    input.focus();
+    input.dispatchEvent(new dom.window.CompositionEvent('compositionstart'));
+    input.value = '报销'; input.dispatchEvent(new dom.window.Event('input'));
+    const bar = doc.createElement('div'); bar.className = 'mobile-navbar';
+    old.replaceWith(bar); f.controller.refreshDock(doc, true);
+    assert.equal(doc.activeElement, input);
+    assert.equal(old.classList.contains('bui-ai-docked'), false);
+    bar.style.transform = 'translateX(150px)'; old.style.transform = 'translateX(50px)';
+    await Promise.resolve();
+    assert.equal(surface.style.transform, 'translateX(150px)');
+    input.dispatchEvent(new dom.window.CompositionEvent('compositionend'));
+    surface.remove(); f.controller.refreshDock(doc, true);
+    assert.equal(doc.querySelectorAll('.bui-ai-dock-host').length, 1);
+    assert.equal(doc.querySelector('textarea').value, '报销');
+  } finally {f.controller.clearDocks(); dom.window.close();}
+});
+
+function screenshotFixture(read, encode) {
+  const canvases = [], saved = [];
+  const f = fixture(async () => ({status: 200, json: {choices: [{message: {content: 'ok'}}]}}), undefined, {
+    Image: class {naturalWidth = 3000; naturalHeight = 1500; async decode() {} removeAttribute() {}},
+    createEl: () => {
+      const canvas = {getContext: () => ({fillRect() {}, drawImage() {}}), toDataURL: encode ?? (() => 'data:image/jpeg;base64,AA==')};
+      canvases.push(canvas); return canvas;
+    },
+  });
+  f.controller.records.storeAttachment = async name => {saved.push(name); return {path: name, wikiLink: '[[' + name + ']]'};};
+  f.controller.state.attachments.push({file: {name: 'receipt.png', arrayBuffer: read}, preview: 'blob:preview'});
+  f.controller.setDraft('记录报销');
+  return {...f, canvases, saved};
+}
+
+test('stopping while reading a screenshot does not save an attachment or send a request', async () => {
+  let release;
+  const f = screenshotFixture(() => new Promise(resolve => {release = resolve;}));
+  const turn = f.controller.send();
+  await new Promise(resolve => setImmediate(resolve));
+  f.controller.cancel(); release(new ArrayBuffer(4)); await turn;
+  assert.deepEqual(f.saved, []);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.controller.state.draft, '记录报销');
+  assert.equal(f.canvases[0].width * f.canvases[0].height, 0);
+});
+
+test('invalid screenshot encoding never writes a duplicate original on retry', async () => {
+  let attempt = 0;
+  const f = screenshotFixture(async () => new ArrayBuffer(4), () => ++attempt === 1 ? 'data:,' : 'data:image/jpeg;base64,AA==');
+  await f.controller.send();
+  assert.deepEqual(f.saved, []); assert.equal(f.requests.length, 0);
+  assert.equal(f.canvases[0].width, 0);
+  await f.controller.send();
+  assert.deepEqual(f.saved, ['receipt.png']); assert.equal(f.requests.length, 1);
+  assert.equal(f.canvases[1].width, 0);
+});
+
+test('overlong text is rejected before any attachment decoding or storage', async () => {
+  const f = screenshotFixture(async () => new ArrayBuffer(4));
+  const text = '字'.repeat(20001); f.controller.setDraft(text);
+  await f.controller.send();
+  assert.equal(f.canvases.length, 0); assert.deepEqual(f.saved, []);
+  assert.equal(f.controller.state.draft.length, text.length); assert.match(f.notices.at(-1), /20000/);
+});
+
+test('chat appends new rows without rebuilding or re-announcing existing messages', () => {
+  const {JSDOM} = require('jsdom');
+  const dom = new JSDOM(), doc = dom.window.document;
+  const f = fixture(() => {});
+  try {
+    f.controller.open();
+    const modal = f.controller.modal, log = modal.messages = doc.createElement('div');
+    log.empty = () => log.replaceChildren();
+    log.createEl = (tag, {text}) => {const el = doc.createElement(tag); el.textContent = text; log.append(el); return el;};
+    log.createDiv = opts => log.createEl('div', opts);
+    modal.renderMessages();
+    assert.equal(log.childElementCount, 2);
+    f.controller.event({kind:'text', text:'first'});
+    const first = log.firstElementChild;
+    f.controller.event({kind:'text', text:'second'});
+    modal.renderMessages();
+    assert.equal(log.firstElementChild, first);
+    assert.deepEqual([...log.children].map(el => el.textContent), ['first', 'second']);
+    f.controller.clear(); modal.renderMessages();
+    assert.equal(log.childElementCount, 2);
+    assert.notEqual(log.firstElementChild, first);
+  } finally {dom.window.close();}
 });

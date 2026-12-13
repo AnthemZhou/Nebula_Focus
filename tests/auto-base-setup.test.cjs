@@ -167,3 +167,40 @@ test('existing inline Bases suppress duplicate auto-generated views without rewr
  const f=fixture(),text='```base\nviews:\n  - type: table\n```',source=f.add('Inline.md',text);
  assert.deepEqual(await f.setup.ensure(source),[]);assert.deepEqual(f.writes,[]);assert.equal(source.content,text);
 });
+
+test('large collections limit concurrent record reads and include fields from the last batch',async()=>{
+ const f=fixture(),source=f.add('Tasks.md'),folder=new TFolder('Tasks');
+ f.nodes.set(folder.path,folder);
+ folder.children=Array.from({length:41},(_,i)=>f.add('Tasks/'+i+'.md',i===40?'---\n{"LastField":42}\n---\nText':'# Text'));
+ let active=0,peak=0,reads=0;
+ f.app.vault.read=async file=>{
+  if(file===source)return file.content;
+  reads++;peak=Math.max(peak,++active);
+  await new Promise(resolve=>setImmediate(resolve));active--;
+  return file.content;
+ };
+ const [base]=await f.setup.ensure(source);
+ assert(peak>1&&peak<=8);assert.equal(reads,41);
+ assert.match(base.content,/LastField/);assert.deepEqual(f.writes,[base.path]);
+});
+
+test('unloading during schema discovery stops pending batches before creating folders',async()=>{
+ const f=fixture(),source=f.add('Tasks.md'),folder=new TFolder('Tasks');
+ f.nodes.set(folder.path,folder);
+ folder.children=Array.from({length:40},(_,i)=>f.add('Tasks/'+i+'.md'));
+ let reads=0;
+ f.app.vault.read=async file=>{if(file!==source){reads++;f.disable();}return file.content;};
+ assert.deepEqual(await f.setup.ensure(source),[]);assert(reads>0&&reads<=8);
+ assert(!f.nodes.has('Nebula Views'));assert.deepEqual(f.writes,[]);
+});
+
+test('a replaced source or a newly synced folder cannot produce a stale single-note view',async()=>{
+ for(const change of ['replace','newFolder']){
+  const f=fixture(),source=f.add('Tasks.md'),create=f.app.vault.createFolder;
+  f.app.vault.createFolder=async path=>{
+   if(change==='replace')f.add('Tasks.md','New source');else f.nodes.set('Tasks',new TFolder('Tasks'));
+   return create(path);
+  };
+  assert.deepEqual(await f.setup.ensure(source),[]);assert.deepEqual(f.writes,[]);
+ }
+});

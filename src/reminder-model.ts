@@ -53,8 +53,8 @@ export function reminderSections(rows: Reminder[], today = reminderDay()): Remin
   const current = reminderDate(today) ?? reminderDay(), next = localCalendarDate(current);
   next.setDate(next.getDate() + 1);
   const tomorrow = reminderDay(next), sections = new Map<string, ReminderSection>();
-  for (const row of sortReminders(rows)) {
-    const due = reminderDate(row.due), overdue = !!due && due < current;
+  for (const {row, due} of datedReminders(rows)) {
+    const overdue = !!due && due < current;
     const key = !due ? 'undated' : overdue ? 'overdue' : `date:${due}`;
     let section = sections.get(key);
     if (!section) {
@@ -91,10 +91,14 @@ export function noteReminders(path: string, basename: string, content: string, c
   }
   return result;
 }
-export function sortReminders(rows: Reminder[]): Reminder[] {
-  return [...rows].sort((a, b) => {
-    const aDate = reminderDate(a.due), bDate = reminderDate(b.due);
-    const order = aDate && bDate ? aDate.localeCompare(bDate) : aDate ? -1 : bDate ? 1 : 0;
-    return order || a.source.localeCompare(b.source, 'zh-CN') || (a.line ?? -1) - (b.line ?? -1);
+const sourceOrder = new Intl.Collator('zh-CN');
+function datedReminders(rows: Reminder[]) {
+  // Normalize once per row. Valid dates are fixed-width local YYYY-MM-DD.
+  return rows.map(row => ({row, due: reminderDate(row.due)})).sort((a, b) => {
+    if (a.due !== b.due) return !a.due || (b.due && a.due > b.due) ? 1 : -1;
+    return sourceOrder.compare(a.row.source, b.row.source) || (a.row.line ?? -1) - (b.row.line ?? -1);
   });
+}
+export function sortReminders(rows: Reminder[]): Reminder[] {
+  return datedReminders(rows).map(item => item.row);
 }

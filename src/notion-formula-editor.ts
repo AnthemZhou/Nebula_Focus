@@ -53,26 +53,43 @@ function validateDependencies(sources: RuleSources, source: string, field: strin
     if (spec.type === 'formula') {
       const expression = sourceId === source && name === field ? draft : spec.formula?.expression;
       if (!expression?.trim()) throw Error('请输入公式 · ' + name);
-      const walk = (node: ReturnType<typeof parseFormula>, variables: Set<string>) => {
-        if (node.kind === 'variable' && !variables.has(node.name)) throw Error('未定义的公式变量 ' + node.name);
+      // Track the destination of a relation through lets and filter so a
+      // nested current.prop is checked against its own schema even on empty lists.
+      const walk = (node: ReturnType<typeof parseFormula>, variables: Map<string,string | undefined>): string | undefined => {
+        if (node.kind === 'variable') {
+          if (!variables.has(node.name)) throw Error('未定义的公式变量 ' + node.name);
+          return variables.get(node.name);
+        }
         if (node.kind !== 'call') return;
         if (node.name === 'lets') {
-          const local = new Set(variables);
+          const local = new Map(variables);
           for (let i = 0; i + 1 < node.args.length; i += 2) {
             const binding = node.args[i];
             if (binding.kind !== 'variable') throw Error('无效的变量绑定');
-            walk(node.args[i + 1], local);
-            local.add(binding.name);
+            local.set(binding.name, walk(node.args[i + 1], local));
           }
-          walk(node.args[node.args.length - 1], local);
-          return;
+          return walk(node.args[node.args.length - 1], local);
         }
-        if (node.name === 'prop' && node.args[0]?.kind === 'literal' && typeof node.args[0].value === 'string') {
-          visit(sourceId, node.args[0].value);
+        if (node.name === 'filter' || node.name === 'map' || node.name === 'some') {
+          const target = walk(node.args[0], variables);
+          const local = new Map(variables);
+          local.set('current', target);
+          local.set('index', undefined);
+          walk(node.args[1], local);
+          return node.name === 'filter' ? target : undefined;
+        }
+        if (node.name === 'prop' || node.name === 'currentProp') {
+          const target = node.name === 'prop' ? sourceId : variables.get('current');
+          if (!target) throw Error('current.prop 需要关联记录');
+          const property = node.args[0];
+          if (property?.kind === 'literal' && typeof property.value === 'string') {
+            visit(target, property.value);
+            return sources[target].properties[property.value].relation?.data_source_id;
+          }
         }
         node.args.forEach(arg => walk(arg, variables));
       };
-      walk(parseFormula(expression, sourceId === source && name === field), new Set());
+      walk(parseFormula(expression, sourceId === source && name === field), new Map());
     } else if (spec.type === 'rollup' && spec.rollup) {
       const target = schema[spec.rollup.relation_property_name]?.relation?.data_source_id;
       if (target && sources[target]) visit(target, spec.rollup.rollup_property_name);

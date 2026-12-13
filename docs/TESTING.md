@@ -1,5 +1,21 @@
 # Nebula Focus validation
 
+## 性能回归 / Performance checks — 2026-12-13 (1.9.0 preview)
+
+在 macOS 的 Obsidian 1.15.1 中分别加载 1.8.0 安装包与优化预览包。每轮都使用独立测试库，包含 1,000 篇生成的任务笔记和 15 篇项目示例。先打开侧栏并切换两次活动视图，再重复打开搜索、输入 `Task 09`、清空并关闭 7 次。计时从触发点击或输入事件到读取页面布局结束，表中为中位数。异步正文搜索和窗口动画在计时范围之外。
+
+| 操作 / Operation | 1.8.0 | 预览版 / Preview |
+| --- | ---: | ---: |
+| 打开搜索 / Open search | 59.5 ms | 10.2 ms |
+| 输入并筛选标题 / Filter titles | 12.5 ms | 3.7 ms |
+| 首批标题数 / Initial title rows | 1,015 | 60 |
+
+预览版加载下一批后有 120 条结果。两版都能直接查找并打开第 1,000 篇任务笔记，显示 100 条提醒及示例表格标签。测试前后全部 1,015 篇笔记的 SHA-256 一致。手机输入和 AI 写入由自动测试覆盖，未在本轮连接真机或调用外部模型。
+
+Both packages ran in Obsidian 1.15.1 on macOS with separate test vaults containing 1,000 generated task notes and 15 examples. After toggling Activity view twice, each run opened search, entered `Task 09`, cleared the input and closed search seven times. The table reports median time from dispatching the click or input event through synchronous layout. It excludes the asynchronous body search and window animation.
+
+The preview showed 120 matches after loading the next batch. Both builds found and opened the last task directly, displayed 100 reminders and rendered the example table tags. All 1,015 Markdown checksums matched before and after each run. Phone input and AI writes were covered by automated tests only. This run used no physical phone or external model.
+
 ## Phone composer focus / 手机底栏输入焦点 — 2026-11-16 (unreleased)
 
 The user subsequently reported that the phone composer could not accept text, so the earlier picker/keyboard-position acceptance below does not establish reliable typing. Inspection of the installed Obsidian runtime shows that `keyboardWillShow` detaches the native navbar. A new regression reproduces the loss of the focused textarea and uncommitted Chinese composition when the plugin rescans that detached host; it fails before the fix and passes afterward.
@@ -90,11 +106,11 @@ Mac Obsidian 1.15.1 was checked in light and dark appearance. The main content g
 
 Reminder renaming was exercised in the actual UI and restored to the original name afterward: the page, sidebar entry and main header update together. Settings now initially show font, reminder name/startup and a More settings control; advanced navigation/ribbon/archive options are collapsed. The name field saves in place instead of navigating behind the settings dialog. Automated checks cover Chinese composition, late input, blur/refocus, view closure, stale editors and failed native-header refresh after a successful save. Action hover cards use one right-side panel; their positioning/cleanup has automated coverage, without a separate physical pointer-hover acceptance claim.
 
-The Mac vault was renamed through Obsidian's native vault manager to **Codex原生预览** and reopened successfully. Existing notes were not renamed or rewritten for these UI changes. Runtime files are deployed to that vault and the same **Nebula-Focus-iPhone** test vault. The user restarted the phone app, then physical mirroring on Obsidian 1.15.0 exposed two remaining issues: the top New page action inherited an old footer capsule rule, and reopening the drawer could select native Bookmarks. The CSS rule now applies only to the footer; mobile startup selects the custom drawer tab and collapses it immediately and after deferred loading, preserving the main page. The final sidebar follow-up passes **49/49** checks, TypeScript, ESLint and the strict build.
+The Mac test vault reopened successfully after a rename in Obsidian’s vault manager. Existing notes were not renamed or rewritten for these UI changes. Runtime files are deployed to that vault and the same **Nebula-Focus-iPhone** test vault. The user restarted the phone app, then physical mirroring on Obsidian 1.15.0 exposed two remaining issues: the top New page action inherited an old footer capsule rule, and reopening the drawer could select native Bookmarks. The CSS rule now applies only to the footer; mobile startup selects the custom drawer tab and collapses it immediately and after deferred loading, preserving the main page. The final sidebar follow-up passes **49/49** checks, TypeScript, ESLint and the strict build.
 
 Reopening the same phone vault through the native vault manager loaded the final runtime. The main page appeared with the drawer closed; opening it showed the custom page sidebar, the top New page action used the intended plain icon/text presentation, and tapping Reminders closed the drawer again. Common/advanced settings expanded and collapsed correctly. The overdue summary arrow stayed inside its padded area, and a long table title wrapped over four complete lines. This final device inspection used dark appearance with Follow system preserved; it does not establish new phone IME, deletion or light-theme acceptance. iCloud reports uploaded files without unresolved conflicts. The user separately confirmed through direct touch that returning to a previously viewed search category no longer reloads its results. No new test vault or release was created.
 
-中文：本轮构建、相关定向回归通过；未为增加数量重复全量。Mac 明暗主题已检查主区当前标题、右侧标签保留、侧栏主区导航、顶部新建入口、16px 库名、细分界线、对齐的顶部接缝、无边框图标栏、完整长标题和覆盖式行菜单。提醒事项改名已实测并恢复原名；设置已收起高级选项，名称在设置内保存，中文输入与失焦生命周期有回归覆盖。原生切换恢复原生标签和文件列表。库已通过 Obsidian 管理器改名为 Codex原生预览；未为 UI 改写 Markdown。用户重启手机后继续真机检查，补修顶部新建入口误用旧胶囊样式、启动未选中自定义侧栏两处问题，49 项侧栏回归及构建通过。通过原生管理器重新打开同一个测试库后，主页面显示且抽屉关闭，再展开时显示正确侧栏；顶部新建入口、提醒入口收起侧栏、设置展开／收起、逾期箭头及四行长标题均已检查。此次最终界面检查为深色，保留跟随系统，不扩展为手机输入法、删除或浅色主题验收。iCloud 已上传且无冲突；分类切回刷新另获用户直接触摸确认「已解决」。未新建测试库，未发布。
+中文：本轮构建、相关定向回归通过；未为增加数量重复全量。Mac 明暗主题已检查主区当前标题、右侧标签保留、侧栏主区导航、顶部新建入口、16px 库名、细分界线、对齐的顶部接缝、无边框图标栏、完整长标题和覆盖式行菜单。提醒事项改名已实测并恢复原名；设置已收起高级选项，名称在设置内保存，中文输入与失焦生命周期有回归覆盖。原生切换恢复原生标签和文件列表。测试库改名后可在 Obsidian 中正常打开。原有 Markdown 内容保持不变。用户重启手机后继续真机检查，补修顶部新建入口误用旧胶囊样式、启动未选中自定义侧栏两处问题，49 项侧栏回归及构建通过。通过原生管理器重新打开同一个测试库后，主页面显示且抽屉关闭，再展开时显示正确侧栏；顶部新建入口、提醒入口收起侧栏、设置展开／收起、逾期箭头及四行长标题均已检查。此次最终界面检查为深色，保留跟随系统，不扩展为手机输入法、删除或浅色主题验收。iCloud 已上传且无冲突；分类切回刷新另获用户直接触摸确认「已解决」。未新建测试库，未发布。
 
 ## Title editing, row deletion and full-screen phone search — 2026-11-13 (unreleased)
 

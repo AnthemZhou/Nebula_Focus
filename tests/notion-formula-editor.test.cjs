@@ -74,3 +74,23 @@ test('edit, preview, validate and persist one shared formula without writing rec
   form.querySelector('.modal-button-container button').click();
   assert.equal(writes,1);dom.window.close();
 });
+
+test('preview validates filtered relation scopes, including dormant branches and empty nested relations',()=>{
+  const m={exports:{}};
+  new Function('module','exports','require',code)(m,m.exports,()=>({Modal:class{}}));
+  const relation=data_source_id=>({type:'relation',relation:{data_source_id}});
+  const sources={
+    teams:{properties:{Points:{type:'formula',formula:{expression:'0'}},Members:relation('members')}},
+    members:{properties:{Tasks:relation('tasks'),Active:{type:'checkbox'},Team:relation('teams')}},
+    tasks:{properties:{Score:{type:'number'}}}
+  };
+  const row={key:'team',source:'teams',properties:{}};
+  const workspace={sources,rows:new Map([[row.key,row]])};
+  const preview=body=>m.exports.previewFormula({},workspace,row,'Points',
+    'lets(active, prop("Members").filter(current.prop("Active")), active.map('+body+').sum())');
+  assert.equal(preview('current.prop("Tasks").map(current.prop("Score") + index).sum()'),0);
+  assert.throws(()=>preview('if(false, current.prop("Score"), 0)'),/找不到字段/);
+  assert.throws(()=>preview('current.prop("Tasks").some(current.prop("Active"))'),/找不到字段/);
+  assert.throws(()=>preview('current.prop("Team").map(current.prop("Points")).sum()'),/循环计算/);
+  assert.throws(()=>preview('[1].map(current.prop("Active"))'),/关联记录/);
+});

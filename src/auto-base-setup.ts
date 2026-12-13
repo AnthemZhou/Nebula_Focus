@@ -1,10 +1,11 @@
 import {TFile, TFolder, normalizePath, parseYaml, stringifyYaml, type App, type TAbstractFile} from 'obsidian';
 import {enhanceBaseProfiles} from './auto-base-profile';
-import {generateBaseForNote} from './generated-base';
-import {noteSource} from './note-source';
+import {generateBaseForNote, type GeneratedBaseRecord} from './generated-base';
+import {noteHeader, noteSource} from './note-source';
 import {configId} from './config-id';
 
 const GENERATED_FOLDER = 'Nebula Views';
+const RECORD_BATCH_SIZE = 8;
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -44,9 +45,11 @@ export class AutoBaseSetup {
     // Wait for the host's parsed cache. A half-synced note must not manufacture
     // a self-only fallback before its embedded database becomes available.
     if (!cache || !this.enabled()) return [];
-    const snapshotTime = file.stat.mtime;
+    const sourcePath = file.path, snapshotTime = file.stat.mtime;
+    const current = () => this.enabled() && file.path === sourcePath && file.stat.mtime === snapshotTime &&
+      this.app.vault.getFileByPath(sourcePath) === file;
     const source = noteSource(await this.app.vault.read(file));
-    if (file.stat.mtime !== snapshotTime || !this.enabled()) return [];
+    if (!current()) return [];
     const references = source.bases;
     if (references.length) {
       const bases: TFile[] = [];
@@ -62,27 +65,37 @@ export class AutoBaseSetup {
     if (source.inlineBase) return [];
     const sibling = this.app.vault.getFileByPath(file.path.replace(/\.md$/i, '.base'));
     if (sibling) {await this.enhance(sibling); return [sibling];}
-    const sourcePath = file.path;
     const targetPath = normalizePath(`${GENERATED_FOLDER}/${sourcePath.replace(/\.md$/i, '.base')}`);
     const existing = this.app.vault.getAbstractFileByPath(targetPath);
     if (existing) return this.reuseGenerated(existing, file.path);
 
-    const recordFolder = this.app.vault.getFolderByPath(file.path.replace(/\.md$/i, ''));
-    const children = recordFolder?.children.filter((child): child is TFile => child instanceof TFile && child.extension === 'md') ?? [];
+    const folderPath = sourcePath.replace(/\.md$/i, '');
+    const recordFolder = this.app.vault.getFolderByPath(folderPath);
+    const isRecord = (child: TAbstractFile): child is TFile => child instanceof TFile && child.extension === 'md';
+    const children = recordFolder?.children.filter(isRecord) ?? [];
     // A child may still be syncing. Keep the operation retryable instead of
     // saving an incomplete schema whose fields would be missing permanently.
     if (children.some(child => !this.app.metadataCache.getFileCache(child))) return [];
     const childTimes = children.map(child => ({file: child, path: child.path, mtime: child.stat.mtime}));
-    const records = recordFolder ? await Promise.all(children.map(async record => ({
-      path: record.path, properties: noteSource(await this.app.vault.read(record)).properties,
-    }))) : [{path: file.path, properties: source.properties}];
+    const records: GeneratedBaseRecord[] = [];
+    if (!recordFolder) records.push({path: sourcePath, properties: source.properties});
+    // Keep memory and simultaneous reads bounded on phones, preserving the
+    // original column discovery order regardless of which read finishes first.
+    for (let start = 0; start < children.length; start += RECORD_BATCH_SIZE) {
+      const batch = children.slice(start, start + RECORD_BATCH_SIZE);
+      records.push(...await Promise.all(batch.map(async record => ({
+        path: record.path, properties: noteHeader(await this.app.vault.read(record)).properties,
+      }))));
+      if (!current()) return [];
+    }
     const data = generateBaseForNote(file, records, recordFolder?.path);
     await this.ensureFolder(targetPath.slice(0, targetPath.lastIndexOf('/')));
-    if (!this.enabled() || file.path !== sourcePath || file.stat.mtime !== snapshotTime ||
-        childTimes.some(child => child.file.path !== child.path || child.file.stat.mtime !== child.mtime) ||
-        (recordFolder && (this.app.vault.getFolderByPath(recordFolder.path) !== recordFolder ||
-          recordFolder.children.some(child => child instanceof TFile && child.extension === 'md' && !children.includes(child)) ||
-          children.some(child => !recordFolder.children.includes(child))))) return [];
+    if (!current() || this.app.vault.getFolderByPath(folderPath) !== recordFolder) return [];
+    if (recordFolder) {
+      const members = new Set(recordFolder.children.filter(isRecord));
+      if (members.size !== childTimes.length || childTimes.some(child => !members.has(child.file) ||
+          child.file.path !== child.path || child.file.stat.mtime !== child.mtime)) return [];
+    }
     // Another window or sync client may have created it while folders loaded.
     const raced = this.app.vault.getAbstractFileByPath(targetPath);
     if (raced) return this.reuseGenerated(raced, file.path);

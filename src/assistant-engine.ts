@@ -45,6 +45,7 @@ const SYSTEM = `你是 Obsidian 记录助手，用中文简洁交流。根据用
 截图中只提取能看清的金额、日期、商户等；不猜币种、付款来源或项目，不把重复截图当成不同支出。缺少关键信息就询问。记录原始附件的 wikiLink；如果没有合适的附件字段，用正文 ![[完整附件路径]] 嵌入。不要编造不存在的字段、选项、页面或链接。
 新建前查询可能的重复记录，使用稳定 requestId。更新必须先 read，使用实际 revision，尽量只提交需要变化的 properties 和 append；出现 revision_conflict 应重新读取并评估，不能盲目覆盖。公式及内部 nf_ 字段只读。只使用当前仓库工具；不提供任意代码执行。不把工具报错表述为成功。每次写入会自动展示页面卡片。`;
 export class AssistantEngine {
+  static readonly maxMessageLength = 20_000;
   private history: ChatMessage[] = [];
   private busy = false;
   constructor(private request: (input: unknown) => Promise<RecordResponse>, private vault: string) {}
@@ -52,7 +53,7 @@ export class AssistantEngine {
   async send(text: string, images: ChatImage[], model: string, transport: Transport, signal: AbortSignal, emit: (event: ChatEvent) => void, page?: string) {
     if (this.busy) throw Error('上一条消息仍在处理');
     if (!text.trim() && !images.length) return;
-    if (text.length > 20_000) throw Error('单条消息请控制在 20000 字以内');
+    if (text.length > AssistantEngine.maxMessageLength) throw Error(`单条消息请控制在 ${AssistantEngine.maxMessageLength} 字以内`);
     this.busy = true;
     const check = () => {if (signal.aborted) throw Error('已停止；已保存的记录会保留');};
     if (page) text = `当前打开的页面路径（仅作上下文，修改仍须用户指令）：${JSON.stringify(page)}\n用户消息：${text}`;
@@ -96,7 +97,8 @@ export class AssistantEngine {
             if (!object(input) || !['databases', 'schema', 'query', 'read', 'create', 'update'].includes(String(input.action))) throw Error('工具参数无效');
             const key = scopeKey(input);
             if (['create', 'update'].includes(String(input.action)) && !schemas.has(key)) throw Error('写入前必须先读取此数据库视图的 schema');
-            if (input.action === 'update' && revisions.get(JSON.stringify([key, input.path])) !== input.expectedRevision) throw Error('更新前必须先 read 此页面并使用返回的 revision');
+            if (input.action === 'update' && (typeof input.expectedRevision !== 'string' ||
+                revisions.get(JSON.stringify([key, input.path])) !== input.expectedRevision)) throw Error('更新前必须先 read 此页面并使用返回的 revision');
             emit({kind: 'status', text: ['create', 'update'].includes(String(input.action)) ? '正在保存记录…' : '正在读取数据库…'});
             response = await this.request({...input, vault: this.vault});
             if (response.ok && object(response.result)) {

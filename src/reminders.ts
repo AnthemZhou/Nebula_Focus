@@ -1,5 +1,5 @@
 import {Component, FuzzySuggestModal, ItemView, MarkdownRenderer, Notice, Platform, Plugin, TFile, WorkspaceTabs, setIcon, type WorkspaceLeaf} from 'obsidian';
-import {formatReminderDate, noteReminders, readReminderPreferences, reminderDay, reminderSections, reminderTitle, sortReminders, type Reminder, type ReminderPreferences} from './reminder-model';
+import {formatReminderDate, noteReminders, readReminderPreferences, reminderDay, reminderSections, reminderTitle, type Reminder, type ReminderPreferences} from './reminder-model';
 import type {RightWorkspaceController} from './right-workspace';
 
 export const REMINDERS_VIEW = 'nebula-reminders';
@@ -10,10 +10,11 @@ export class RemindersController extends Component {
   private stopped = false;
   private enabled: boolean;
   private timer = 0;
+  private displayedDay = '';
   private generation = 0;
   private opening?: Promise<void>;
   private writes: Promise<unknown> = Promise.resolve();
-  private cache = new Map<string, {stamp: string; rows: Reminder[]}>();
+  private cache = new Map<string, {file: TFile; stamp: string; rows: Reminder[]}>();
   rows: Reminder[] = [];
   error = '';
   loading = true;
@@ -34,14 +35,21 @@ export class RemindersController extends Component {
       if (!this.enabled) return false; if (!checking) void this.open(); return true;
     }});
     this.registerEvent(this.app.metadataCache.on('changed', file => {this.invalidate(file.path);}));
-    this.registerEvent(this.app.metadataCache.on('resolved', () => this.invalidate()));
+    // Resolution can run after a single edit. Discover newly indexed notes,
+    // keeping the other notes' task text cached until their own change event.
+    this.registerEvent(this.app.metadataCache.on('resolved', () => this.schedule()));
     this.registerEvent(this.app.vault.on('delete', file => {this.invalidate(file.path); this.refreshDatabaseSource(file.path);}));
-    this.registerEvent(this.app.vault.on('create', file => this.refreshDatabaseSource(file.path)));
+    this.registerEvent(this.app.vault.on('create', file => {
+      if (file instanceof TFile && file.extension === 'md') this.invalidate(file.path);
+      this.refreshDatabaseSource(file.path);
+    }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
       this.invalidate(oldPath);
       if (this.preferences.databases.includes(oldPath)) void this.update(state => ({...state, databases: state.databases.map(path => path === oldPath ? file.path : path)}));
     }));
-    this.registerInterval(window.setInterval(() => this.schedule(), 60_000));
+    this.registerInterval(window.setInterval(() => {
+      if (this.error || this.displayedDay !== reminderDay()) this.schedule();
+    }, 60_000));
     this.app.workspace.onLayoutReady(() => {
       if (this.stopped) return;
       if (this.enabled && this.coldStart && this.preferences.openOnStartup) void this.open();
@@ -90,9 +98,9 @@ export class RemindersController extends Component {
   }
   setEnabled(value: boolean) {this.enabled = value; if (value) this.schedule();}
   setOpenOnStartup(value: boolean) {return this.update(state => ({...state, openOnStartup: value}));}
-  private invalidate(path?: string) {
+  private invalidate(path: string) {
     this.generation++;
-    if (path) this.cache.delete(path); else this.cache.clear();
+    this.cache.delete(path);
     this.schedule();
   }
   private refreshDatabaseSource(path: string) {
@@ -107,24 +115,35 @@ export class RemindersController extends Component {
     const generation = ++this.generation, files = this.app.vault.getMarkdownFiles(), rows: Reminder[] = [];
     let cursor = 0, failed = 0;
     await Promise.all(Array.from({length: 4}, async () => {
-      while (cursor < files.length && !this.stopped) {
-        const file = files[cursor++], cache = this.app.metadataCache.getFileCache(file);
-        if (!cache) continue;
+      while (cursor < files.length && !this.stopped && generation === this.generation) {
+        const file = files[cursor++];
         const stamp = `${file.stat.mtime}:${file.stat.size}`, hit = this.cache.get(file.path);
-        if (hit?.stamp === stamp) {rows.push(...hit.rows); continue;}
+        if (hit?.file === file && hit.stamp === stamp) {rows.push(...hit.rows); continue;}
+        const cache = this.app.metadataCache.getFileCache(file);
+        if (!cache) continue;
         try {
           const needsText = cache.listItems?.some(item => item.task === ' ');
           const found = noteReminders(file.path, file.basename, needsText ? await this.app.vault.cachedRead(file) : '', cache);
           if (this.stopped || generation !== this.generation) return;
-          this.cache.set(file.path, {stamp, rows: found}); rows.push(...found);
+          this.cache.set(file.path, {file, stamp, rows: found}); rows.push(...found);
         } catch {failed++;}
       }
     }));
     if (this.stopped || generation !== this.generation) return;
     const paths = new Set(files.map(file => file.path));
     for (const path of this.cache.keys()) if (!paths.has(path)) this.cache.delete(path);
-    this.rows = sortReminders(rows); this.loading = false;
-    this.error = failed ? `${failed} 篇笔记暂时无法读取，其余提醒已显示。` : '';
+    const error = failed ? `${failed} 篇笔记暂时无法读取，其余提醒已显示。` : '';
+    const today = reminderDay();
+    // Cached rows are immutable and reads can finish in a different order.
+    // Keep the focused button and any open sections when nothing has changed.
+    if (!this.loading && today === this.displayedDay && error === this.error && rows.length === this.rows.length) {
+      const previous = new Set(this.rows);
+      if (rows.every(row => previous.has(row))) return;
+    }
+    this.displayedDay = today;
+    // reminderSections sorts and groups in one pass at display time.
+    this.rows = rows; this.loading = false;
+    this.error = error;
     for (const view of this.views) view.renderReminders();
   }
   update(change: (state: ReminderPreferences) => ReminderPreferences): Promise<boolean> {

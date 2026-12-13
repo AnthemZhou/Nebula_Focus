@@ -1,5 +1,5 @@
 import {checkLocalReceipt, type ReceiptSpec} from './local-receipt';
-import {evaluateFormula, parseFormula, type RuleValue} from './notion-formula';
+import {evaluateFormula, parseFormula, relationList, type RuleValue} from './notion-formula';
 
 type Property = {
   type: string; nf_datetime?: boolean; nf_receipt?: ReceiptSpec; formula?: {expression: string};
@@ -59,25 +59,33 @@ export class NotionRuleModel {
     }
     this.inverse.set(cacheKey,index); return index;
   }
-  private rollup(row: RuleRow, p: Property): RuleValue {
-    const spec = p.rollup;
-    if (!spec || !['sum','show_original'].includes(spec.function)) throw Error('不支持的汇总方式');
-    const relation = this.sources[row.source].properties[spec.relation_property_name]?.relation;
+  private related(row: RuleRow, name: string) {
+    const relation = this.sources[row.source].properties[name]?.relation;
     if (!relation) throw Error('缺少汇总关联字段');
     const members = new Set<string>();
     const back = relation.dual_property?.synced_property_name;
-    for (const ref of links(row.properties[spec.relation_property_name])) {
+    for (const ref of links(row.properties[name])) {
       const key = this.resolve(ref, row), target = key ? this.byKey.get(key) : undefined;
       if (!target || target.source !== relation.data_source_id) throw Error('有未导入或跨库的关联记录');
-      if (back && !links(target.properties[back]).some(item => this.resolve(item,target) === row.key))
-        throw Error('双向关联不一致，需核对关联记录');
       members.add(target.key);
     }
     // Locally created records can carry the reverse relation before the parent
     // note is edited. Include that membership exactly once.
     if (back) {
-      for (const key of this.reverseIndex(relation.data_source_id,back).get(row.key) ?? []) members.add(key);
+      // The index already resolves every backlink. Re-scanning a shared
+      // parent's entire list for each child would make this quadratic.
+      const reverse = this.reverseIndex(relation.data_source_id,back).get(row.key);
+      for (const key of members) {
+        if (!reverse?.has(key)) throw Error('双向关联不一致，需核对关联记录');
+      }
+      if (reverse) for (const key of reverse) members.add(key);
     }
+    return members;
+  }
+  private rollup(row: RuleRow, p: Property): RuleValue {
+    const spec = p.rollup;
+    if (!spec || !['sum','show_original'].includes(spec.function)) throw Error('不支持的汇总方式');
+    const members = this.related(row, spec.relation_property_name);
     const values = Array.from(members, key => this.get(this.byKey.get(key)!, spec.rollup_property_name));
     if (spec.function === 'show_original') return values;
     let sum = 0;
@@ -92,7 +100,7 @@ export class NotionRuleModel {
     const schema = this.sources[row.source]?.properties;
     if (!schema || !Object.hasOwn(schema, name)) throw Error('找不到字段 ' + name);
     const spec = schema[name], raw = row.properties[name];
-    if (!computed(spec.type)) {
+    if (!computed(spec.type) && !(spec.type === 'relation' && spec.relation)) {
       if (spec.type === 'relation' || spec.type === 'multi_select' || spec.type === 'people') return links(raw);
       if (raw === undefined || raw === null) {
         if (spec.type === 'checkbox') return false;
@@ -108,7 +116,13 @@ export class NotionRuleModel {
     stack.add(name);
     try {
       let value: RuleValue;
-      if (spec.type === 'rollup') value = this.rollup(row, spec);
+      if (spec.type === 'relation') {
+        const members = this.related(row, name);
+        value = relationList([...members], (key, property) => {
+          if (!members.has(key)) throw Error('无效的关联记录');
+          return this.get(this.byKey.get(key)!, property);
+        });
+      } else if (spec.type === 'rollup') value = this.rollup(row, spec);
       else {
         const expr = spec.formula?.expression;
         if (!expr) throw Error('缺少公式原文');

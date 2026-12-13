@@ -2,7 +2,7 @@ import type {App, TFile} from 'obsidian';
 import {parseDocument, isMap, isScalar, type Node} from 'yaml';
 import {NotionRuleModel, type RuleRow} from './notion-rule-model';
 import type {RuleValue} from './notion-formula';
-import {readSources, resolveRuleLink, ruleScope} from './notion-rule-workspace';
+import {readSources, resolveRuleLink, ruleFiles} from './notion-rule-workspace';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // Different sum orders can differ in the final few IEEE-754 bits. Preserve a
@@ -59,8 +59,7 @@ export function patchCalculated(text: string, updates: Map<string, RuleValue>): 
 // per-file compare-and-swap. Membership/stat checks also guard dependencies,
 // including already-processed notes, while this multi-file job is running.
 export async function refreshRuleProperties(app: App, rules: TFile, enabled = () => true): Promise<number> {
-  const inScope = ruleScope(app,rules);
-  const files = app.vault.getMarkdownFiles().filter(inScope);
+  const files = ruleFiles(app,rules);
   const knownPaths = new Set([...files,rules].map(file => file.path));
   const ownChanges = new Set<string>();
   let changed = false;
@@ -73,10 +72,12 @@ export async function refreshRuleProperties(app: App, rules: TFile, enabled = ()
 }
 
 async function materialize(app: App, rules: TFile, files: TFile[], enabled: () => boolean, ownChanges: Set<string>) {
-  const inScope = ruleScope(app,rules);
   const expected = new Map([...files, rules].map(f => [f.path,{file:f,time:f.stat.mtime,size:f.stat.size}]));
   function guard() {
-    if (!enabled() || app.vault.getMarkdownFiles().filter(inScope).length !== files.length) throw conflict();
+    if (!enabled()) throw conflict();
+    // Moving a nested rules file can swap members without changing the count.
+    const current = ruleFiles(app,rules);
+    if (current.length !== files.length || current.some(file => expected.get(file.path)?.file !== file)) throw conflict();
     for (const [path,s] of expected) {
       if (app.vault.getFileByPath(path) !== s.file || s.file.stat.mtime !== s.time || s.file.stat.size !== s.size) throw conflict();
     }

@@ -26,9 +26,10 @@ test('schema discovery, vision input and successful create emit a real record ca
 test('blocks writes without schema and updates without a read revision', async () => {
   const requests = [], toolErrors = [];
   const engine = new AssistantEngine(async input => {requests.push(input); return {ok: true, result: scope};}, 'Vault');
-  const responses = [call({action: 'create', ...scope}), call({action: 'schema', ...scope}), call({action: 'update', ...scope, path: 'a.md', expectedRevision: 'fake'}), answer('需要先读取')];
+  const responses = [call({action: 'create', ...scope}), call({action: 'schema', ...scope}), call({action: 'update', ...scope, path: 'a.md'}),
+    call({action: 'update', ...scope, path: 'a.md', expectedRevision: 'fake'}), answer('需要先读取')];
   await engine.send('更新', [], 'model', async body => {const last = body.messages.at(-1); if (last.role === 'tool') toolErrors.push(JSON.parse(last.content)); return responses.shift();}, new AbortController().signal, () => {});
-  assert.deepEqual(requests.map(r => r.action), ['schema']); assert.equal(toolErrors.filter(r => !r.ok).length, 2);
+  assert.deepEqual(requests.map(r => r.action), ['schema']); assert.equal(toolErrors.filter(r => !r.ok).length, 3);
 });
 test('a revision from read enables a scoped update and backend failure never emits success', async () => {
   const events = [], requests = [], engine = new AssistantEngine(async input => {

@@ -31,9 +31,13 @@ export class RecordingAssistant extends Component {
     const active = enabled && !this.stopped && doc.body.classList.contains('is-phone');
     // The native navbar is temporarily detached while the soft keyboard is up.
     // Retain both our independent surface and the native control references.
-    const host = active ? doc.querySelector<HTMLElement>('.mobile-navbar') ??
-      (this.dock?.isConnected && this.dock.host.ownerDocument === doc ? this.dock.host : null) : null;
-    if (this.dock?.host !== host) {this.clearDocks(); if (host) this.dock = new MobileAssistantDock(host, this);}
+    const host = active ? doc.querySelector<HTMLElement>('.mobile-navbar') : null;
+    if (active && this.dock?.isConnected && this.dock.host.ownerDocument === doc) {
+      if (host && this.dock.host !== host) this.dock.bindHost(host);
+      return;
+    }
+    this.clearDocks();
+    if (host) this.dock = new MobileAssistantDock(host, this);
   }
   clearDocks() {this.dock?.destroy(); this.dock = undefined;}
   open() {
@@ -69,7 +73,7 @@ export class RecordingAssistant extends Component {
     this.attachments = this.attachments.filter(value => value !== item); URL.revokeObjectURL(item.preview); this.modal?.renderAttachments(); this.dock?.render();
   }
   addFiles(files: File[]) {
-    if (this.busy) return;
+    if (this.busy || this.stopped) return;
     if (!this.config.imageInput) {new Notice('当前配置未启用图片输入，请在 AI 设置中选择支持图片的模型并启用'); return;}
     for (const file of files) {
       if (this.attachments.length >= 4) {new Notice('每次最多添加 4 张截图'); break;}
@@ -111,23 +115,38 @@ export class RecordingAssistant extends Component {
       } finally {if (timeout) window.clearTimeout(timeout); if (onAbort) signal.removeEventListener('abort', onAbort);}
     };
   }
-  private async prepare(item: Attachment): Promise<ChatImage> {
+  private async prepare(item: Attachment, signal: AbortSignal): Promise<ChatImage> {
+    if (signal.aborted) throw Error('已停止');
     if (item.image) return item.image;
-    // Use a decoded preview for vision APIs; preserve the original in the vault.
-    const img = new Image();
+    // Finish encoding before creating a vault attachment. A failed preview
+    // can then be retried without leaving duplicate originals behind.
+    const img = new Image(), canvas = createEl('canvas');
     img.src = item.preview;
-    try {await img.decode();} catch {throw Error(`无法读取图片「${item.file.name}」，请换为 PNG 或 JPEG`);}
-    const scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = createEl('canvas'); canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext('2d'); if (!ctx) throw Error('无法准备截图');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    if (this.abort?.signal.aborted || this.stopped) throw Error('已停止');
-    const saved = await this.records.storeAttachment(item.file.name, await item.file.arrayBuffer());
-    item.image = {name: item.file.name, path: saved.path, wikiLink: saved.wikiLink, dataUrl: canvas.toDataURL('image/jpeg', 0.9)};
+    let dataUrl: string;
+    try {
+      try {await img.decode();} catch {throw Error(`无法读取图片「${item.file.name}」，请换为 PNG 或 JPEG`);}
+      if (signal.aborted) throw Error('已停止');
+      const scale = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d'); if (!ctx) throw Error('无法准备截图');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      if (!dataUrl.startsWith('data:image/')) throw Error('无法准备截图');
+    } finally {
+      // Free the WebView's backing buffers before reading the full original.
+      canvas.width = canvas.height = 0;
+      img.removeAttribute('src');
+    }
+    const data = await item.file.arrayBuffer();
+    if (signal.aborted) throw Error('已停止');
+    const saved = await this.records.storeAttachment(item.file.name, data);
+    item.image = {name: item.file.name, path: saved.path, wikiLink: saved.wikiLink, dataUrl};
     return item.image;
   }
   async send() {
-    if (this.busy || this.stopped || !this.draft.trim() && !this.attachments.length) return;
+    const text = this.draft.trim();
+    if (this.busy || this.stopped || !text && !this.attachments.length) return;
+    if (text.length > AssistantEngine.maxMessageLength) {new Notice(`单条消息请控制在 ${AssistantEngine.maxMessageLength} 字以内`); return;}
     const config = this.config;
     let transport: Transport;
     try {
@@ -137,13 +156,13 @@ export class RecordingAssistant extends Component {
     }
     catch (error) {new Notice(error instanceof Error ? error.message : '请先配置 AI'); this.openSettings(); return;}
     this.busy = true; this.abort = new AbortController(); this.status = '正在准备…';
-    const text = this.draft.trim(), attachments = [...this.attachments];
+    const attachments = [...this.attachments];
     const page = this.app.workspace?.getActiveFile()?.path;
     this.modal?.renderStatus(); this.dock?.render();
     let accepted = false;
     try {
       const images: ChatImage[] = [];
-      for (const item of attachments) images.push(await this.prepare(item));
+      for (const item of attachments) images.push(await this.prepare(item, this.abort.signal));
       if (this.abort.signal.aborted || this.stopped) throw Error('已停止');
       this.bubbles.push({kind: 'user', text: text + (images.length ? '\n' + images.map(image => `📎 ${image.name}`).join('\n') : '')});
       this.draft = ''; accepted = true; this.modal?.render();
@@ -205,6 +224,7 @@ class AssistantSettings extends Modal {
 class AssistantModal extends Modal {
   input?: HTMLTextAreaElement;
   private messages!: HTMLElement;
+  private renderedCount = 0;
   private attachmentList!: HTMLElement;
   private status!: HTMLElement;
   private sendButton!: HTMLButtonElement;
@@ -237,19 +257,25 @@ class AssistantModal extends Modal {
   render() {if (!this.input) return; this.input.value = this.controller.state.draft; this.renderMessages(); this.renderAttachments(); this.renderStatus();}
   renderMessages() {
     if (!this.messages) return;
-    this.messages.empty();
     const {bubbles} = this.controller.state;
+    // A session only appends messages until the user starts a new chat.
+    // Preserve existing links and avoid re-announcing prior log entries.
+    if (this.renderedCount === bubbles.length && this.messages.childElementCount) return;
+    if (!this.renderedCount || !bubbles.length) this.messages.empty();
     if (!bubbles.length) {
+      this.renderedCount = 0;
       this.messages.createEl('p', {cls: 'bui-ai-welcome', text: '把截图和想记录的内容发在这里。\n例如：这笔打车费记到待报销，关联到 示例项目 A。'});
       this.messages.createEl('p', {cls: 'bui-ai-hint', text: '首次使用请填写 AI 设置。聊天暂存于本次插件运行期间，已写入的页面和附件会保留。'});
+      return;
     }
-    for (const bubble of bubbles) {
+    for (const bubble of bubbles.slice(this.renderedCount)) {
       const row = this.messages.createDiv({cls: `bui-ai-bubble bui-ai-${bubble.kind}`});
       if (bubble.path) {
         const link = row.createEl('a', {text: bubble.text, href: `obsidian://open?vault=${encodeURIComponent(this.app.vault.getName())}&file=${encodeURIComponent(bubble.path)}`});
         link.addEventListener('click', event => {event.preventDefault(); this.close(); void this.app.workspace.openLinkText(bubble.path!, '', false);});
       } else row.textContent = bubble.text;
     }
+    this.renderedCount = bubbles.length;
     this.messages.scrollTop = this.messages.scrollHeight;
   }
   renderAttachments() {

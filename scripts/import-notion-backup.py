@@ -22,7 +22,7 @@ from notion_workspace_views import make_base, record_metadata
 
 FORMAT_VERSION = 1
 RESERVED = {"aliases", "nf_source_id", "nf_source_url", "nf_source_collection",
-            "nf_imported_at", "nf_snapshot_fields", "nf_unavailable_fields"}
+            "nf_imported_at", "nf_snapshot_fields", "nf_unavailable_fields", "nf_date_ranges"}
 COMPUTED_URI = re.compile(r"^(?:formulaResult|rollupResult)://")
 UUID_END = re.compile(r"([a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$")
 
@@ -253,6 +253,7 @@ class Importer:
 
     def properties(self, page_id, row, source):
         props = {}
+        date_ranges = {}
         snapshots, unavailable = [], []
         schema = source["schema"] if source else {}
         if RESERVED.intersection(schema):
@@ -262,9 +263,15 @@ class Importer:
             kind = spec.get("type", "text")
             value = row.get(name)
             if kind == "date":
-                value = row.get("date:" + name + ":start", value)
-                if isinstance(value, dict):
-                    value = value.get("start")
+                # Bases indexes the start as a normal date. Preserve the rest
+                # of a Notion interval for display without changing that type.
+                span = value if isinstance(value, dict) else {"start": value}
+                prefix = "date:" + name + ":"
+                value = row.get(prefix + "start", span.get("start"))
+                end = row.get(prefix + "end", span.get("end"))
+                if value and end:
+                    date_ranges[name] = {"start": value, "end": end,
+                                         "time_zone": row.get(prefix + "time_zone", span.get("time_zone"))}
             if kind in ("formula", "rollup"):
                 if value is None:
                     self.issue("missing-computed-value", page_id, name)
@@ -317,6 +324,8 @@ class Importer:
                       "nf_source_url": record["url"], "nf_imported_at": self.bundle["snapshotAt"]})
         if record["sourceId"]:
             props["nf_source_collection"] = record["sourceId"]
+        if date_ranges:
+            props["nf_date_ranges"] = date_ranges
         if snapshots:
             props["nf_snapshot_fields"] = snapshots
         if unavailable:

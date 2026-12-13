@@ -92,3 +92,23 @@ test('packaging fails closed without Git and rejects unstaged release metadata',
   assert.match(changed.stderr, /Stage the release asset changes.*manifest\.json/);
   assert.equal(existsSync(path.join(f.root, 'dist/nebula-focus-2.0.0.zip')), false);
 });
+
+test('batch packaging preserves binary boundaries, duplicate blobs, empty files and fixed archive dates',t=>{
+  const f=fixture(t),bytes=Buffer.from([0,10,255,13,10,64,0,254]);
+  f.write('src/a.bin',bytes);f.write('src/b.bin',bytes);f.write('src/empty','');
+  f.git('add','src');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  const entries=JSON.parse(execFileSync('python3',['-c',[
+    'import json,zipfile,glob',
+    'files={}',
+    'for name in glob.glob("dist/*.zip"):',
+    '    with zipfile.ZipFile(name) as z:',
+    '        for i in z.infolist():',
+    '            assert i.date_time == (1980,1,1,0,0,0), i.filename',
+    '            if i.filename.startswith("nebula-focus/src/"): files[i.filename]=z.read(i).hex()',
+    'print(json.dumps(files))',
+  ].join('\n')],{cwd:f.root,encoding:'utf8'}));
+  assert.equal(entries['nebula-focus/src/a.bin'],bytes.toString('hex'));
+  assert.equal(entries['nebula-focus/src/b.bin'],bytes.toString('hex'));
+  assert.equal(entries['nebula-focus/src/empty'],'');
+});

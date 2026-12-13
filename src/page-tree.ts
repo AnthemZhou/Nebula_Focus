@@ -168,17 +168,32 @@ export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, label
 }
 
 export function flattenPages(nodes: PageNode[]): PageNode[] {
-  return nodes.flatMap(node => [node, ...flattenPages(node.children)]);
+  const result: PageNode[] = [];
+  function visit(children: PageNode[]) {
+    for (const node of children) {
+      result.push(node);
+      if (node.children.length) visit(node.children);
+    }
+  }
+  visit(nodes);
+  return result;
 }
 
 export function filterPages(nodes: PageNode[], query: string): PageNode[] {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return nodes;
-  return nodes.flatMap(node => {
-    const children = filterPages(node.children, needle);
-    const matched = node.title.toLocaleLowerCase().includes(needle);
-    return matched || children.length ? [{...node, children: matched ? node.children : children}] : [];
-  });
+  function visit(items: PageNode[]): PageNode[] {
+    const matches: PageNode[] = [];
+    for (const node of items) {
+      if (node.title.toLocaleLowerCase().includes(needle)) matches.push(node);
+      else if (node.children.length) {
+        const children = visit(node.children);
+        if (children.length) matches.push({...node, children});
+      }
+    }
+    return matches;
+  }
+  return visit(nodes);
 }
 
 /** Return a complete sibling order; cross-folder drops must never move files. */

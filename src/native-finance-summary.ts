@@ -1,3 +1,4 @@
+import {columnChart, renderColumnChart} from './native-column-chart';
 import {NullValue, NumberValue, StringValue} from 'obsidian';
 import {formatUnits, summarizeMoney, unavailableFormula} from './finance-model';
 import type {MoneyIssue, MoneySummary} from './finance-model';
@@ -61,27 +62,33 @@ export class NativeFinanceSummary {
       item.el.remove(); this.nodes.delete(host);
     }
     try {
-      if (!object(value) || value.type !== 'table' || !tableProfile(value) || !isSummaryConfig(value.config) ||
-          value.config.get('showSummaries') !== true || !root.parentElement) {
+      if (!object(value) || value.type !== 'table' || !isSummaryConfig(value.config) || !root.parentElement) {
+        this.remove(root); return;
+      }
+      const chartConfig = value.config.get('nebulaChart');
+      if (!chartConfig && (value.config.get('showSummaries') !== true || !tableProfile(value))) {
         this.remove(root); return;
       }
       const entries = currentEntries(value);
       if (!entries) {this.remove(root); return;}
+      const read = (entry: IdeaEntry, prop: string): unknown => {
+        const value = scalar(entry.getValue ? entry.getValue(prop)
+          : prop.startsWith('note.') ? entry.getRawProperty?.(prop.slice(5)) : null);
+        if (prop.startsWith('note.') && isUnavailableValue(value)) {
+          const metadata = this.metadata(entry.file);
+          const unavailable: unknown = object(metadata) ? metadata.nf_unavailable_fields : undefined;
+          if (Array.isArray(unavailable) && unavailable.includes(prop.slice(5))) return null;
+        }
+        return typeof value === 'string' && unavailableFormula(value.trim()) ? null : value;
+      };
       const amount = property(value.config, 'amountProperty', 'note.金额');
       const currency = property(value.config, 'currencyProperty', 'note.币种');
       const direction = property(value.config, 'directionProperty', 'note.方向');
-      const rows = entries.map(entry => {
-        const metadata = this.metadata(entry.file);
-        const unavailable: unknown = object(metadata) ? metadata.nf_unavailable_fields : undefined;
-        const read = (prop: string): unknown => {
-          const value = scalar(entry.getValue ? entry.getValue(prop)
-            : prop.startsWith('note.') ? entry.getRawProperty?.(prop.slice(5)) : null);
-          if (prop.startsWith('note.') && Array.isArray(unavailable) && unavailable.includes(prop.slice(5)) && isUnavailableValue(value)) return null;
-          return typeof value === 'string' && unavailableFormula(value.trim()) ? null : value;
-        };
-        return {amount: read(amount), currency: read(currency), direction: read(direction)};
-      });
-      const result = summarizeMoney(rows, setting(value.config, 'incomeValue', '收入'), setting(value.config, 'expenseValue', '支出'));
+      const result = chartConfig ? columnChart(chartConfig, entries, read) :
+        summarizeMoney(entries.map(entry => ({
+          amount: read(entry, amount), currency: read(entry, currency), direction: read(entry, direction),
+        })), setting(value.config, 'incomeValue', '收入'), setting(value.config, 'expenseValue', '支出'));
+      if (!result) {this.remove(root); return;}
       const signature = JSON.stringify(result, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item);
       let node = this.nodes.get(root);
       if (!node) {
@@ -93,7 +100,10 @@ export class NativeFinanceSummary {
       }
       if (node.el.nextElementSibling !== root) root.before(node.el);
       if (node.signature === signature) return;
-      this.render(node.el, result); node.signature = signature;
+      node.el.setAttribute('aria-label', 'points' in result ? result.label : '当前筛选记录的收支汇总');
+      if ('points' in result) renderColumnChart(node.el, result);
+      else this.render(node.el, result);
+      node.signature = signature;
     } catch {
       // An unrecognized native query or transient cache failure must not leave
       // stale totals visible or interrupt the table's own editing lifecycle.

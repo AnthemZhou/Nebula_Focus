@@ -47,3 +47,46 @@ test('operation logs retain day-only precision, local hours and an unambiguous o
   assert.throws(() => calendarValue('2026-02-31','10:00'));
   assert.equal(calendarParts('未知'),undefined);
 });
+
+test('a date range decorates the native picker and drops stale ends after edits or row recycling', async()=>{
+  const {JSDOM}=require('jsdom');
+  const dom=new JSDOM('<body><div id="grid"><div class="row"><div class="bases-td" data-property="note.Due"><div class="bases-table-cell"><input type="date" value="2026-03-01"></div></div></div></div></body>');
+  const doc=dom.window.document,proto=dom.window.HTMLElement.prototype;
+  proto.createSpan=function({cls}){const span=doc.createElement('span');span.className=cls;this.append(span);return span;};
+  proto.setText=function(text){this.textContent=text;};
+  const result=buildSync({entryPoints:['src/native-formula-cells.ts'],external:['obsidian'],bundle:true,platform:'node',format:'cjs',write:false});
+  const module={exports:{}};
+  new Function('module','exports','require',result.outputFiles[0].text)(module,module.exports,()=>({Modal:class{}}));
+  const rules={name:'nebula-notion-rules.json',path:'Demo/nebula-notion-rules.json'};
+  const file={path:'Demo/Task.md'},start='2026-03-01',end='2026-03-03';
+  const props={nf_source_collection:'tasks',Due:start,nf_date_ranges:{Due:{start,end}}};
+  const app={vault:{getFileByPath:p=>p===rules.path?rules:null,getMarkdownFiles:()=>[file],
+    cachedRead:async()=>JSON.stringify({version:1,sources:{tasks:{properties:{Due:{type:'date'}}}}})},
+    metadataCache:{getFileCache:()=>({frontmatter:props})}};
+  const grid=doc.querySelector('#grid'),input=doc.querySelector('input'),cell={el:doc.querySelector('.bases-td'),prop:'note.Due'};
+  const entry={file,getRawProperty:k=>props[k]};
+  const view={type:'table',config:{name:'Tasks'},rows:[{entry,cells:[cell]}]};
+  const label=()=>grid.querySelector('.bui-range-end');
+  let ready;
+  const loaded=new Promise(resolve=>{ready=resolve;});
+  const cells=new module.exports.NativeFormulaCells(app,ready);
+  cells.refresh(view,grid);await loaded;
+  cells.refresh(view,grid);cells.refresh(view,grid);
+  assert.equal(label().textContent,'→ 2026/03/03');
+  assert.equal(grid.querySelectorAll('.bui-range-end').length,1);
+  assert.equal(input.value,start);assert.equal(input.disabled,false);
+  const probe=grid.querySelector('.row').cloneNode(true);
+  cells.measure(probe,file.path);
+  assert.equal(probe.querySelectorAll('.bui-range-end').length,1);
+  let changes=0;input.addEventListener('change',()=>changes++);
+  input.value='2026-03-02';input.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
+  assert.equal(changes,1);assert.equal(label(),null);
+  cells.refresh(view,grid);assert.equal(label(),null);
+  input.value=start;props.Due='2026-03-02';cells.refresh(view,grid);assert.equal(label(),null);
+  props.Due=start;props.nf_date_ranges.Due.end='2026-02-29';cells.refresh(view,grid);assert.equal(label(),null);
+  props.nf_date_ranges.Due.end=end;cells.refresh(view,grid);assert.ok(label());
+  cell.prop='note.Other';cells.refresh(view,grid);assert.equal(label(),null);
+  cell.prop='note.Due';cells.refresh(view,grid);assert.ok(label());
+  cells.clear();assert.equal(label(),null);assert.equal(input.isConnected,true);
+  dom.window.close();
+});

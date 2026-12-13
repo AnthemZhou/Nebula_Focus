@@ -30,7 +30,9 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 ### 统一查找面板
 
-分类选中项使用圆形胶囊背景；直接搜索按页面层级缩进，子页面前显示转折箭头，嵌套标签和书签分组也保留层级。
+选中的分类用胶囊背景标出。直接搜索用缩进和引导线表示父子页面，嵌套标签和书签分组也保留层级。
+
+直接搜索的标题和正文结果、标签下的页面按每批 60 条显示。滚动到底部附近会继续加载，也可以用键盘选择「显示更多」。输入关键词会搜索所有可用页面，包括尚未滚动到的结果。
 
 桌面面板最大为 820 × 560px，会随窗口收窄；输入与结果默认 14px，使用当前主题颜色。结果区域单独滚动，底部分类保持可见。手机使用至少 17px 字号，尊重用户设置的更大字号，并避让软键盘与安全区域。
 
@@ -90,6 +92,8 @@ Use ↑ / ↓ for focus, → to expand, ← to collapse or focus the parent, Ent
 ### Unified search panel
 
 Category selection uses a rounded capsule. Direct-search results retain page ancestry through indentation; nested tags and bookmark groups also show their hierarchy.
+
+Direct Search shows title and body matches in separate groups. Each group and the pages under a tag load in batches of 60. Scroll near the bottom or choose Show more with the keyboard to load the next batch. Typing a query searches all eligible pages, including results you have yet to scroll to.
 
 The desktop panel is up to 820 × 560px and shrinks with the window. Input and results default to 14px and follow the current theme. Results scroll independently while the bottom modes stay visible. Mobile uses at least 17px, respects larger user text settings, and fits around the software keyboard and safe areas.
 

@@ -67,3 +67,56 @@ test('conditional text runs retain foreground and background through references,
   assert.equal(next.get(pending,'Remark'),'Check');
   assert.equal(new NotionRuleModel(schema,[row],ref=>ref).get(row,'Mixed'),'OK: Check');
 });
+
+test('rollups sharing a long reverse relation resolve each link once per direction',()=>{
+  const schema={group:{properties:{Members:{type:'relation'},Score:{type:'number'}}},
+    member:{properties:{Groups:{type:'relation',relation:{data_source_id:'group',dual_property:{synced_property_name:'Members'}}},
+      Scores:{type:'rollup',rollup:{function:'show_original',relation_property_name:'Groups',rollup_property_name:'Score'}}}}};
+  const members=Array.from({length:250},(_,i)=>({key:'m'+i,source:'member',properties:{Groups:['b','a']}}));
+  const groups=['a','b','c'].map((key,i)=>({key,source:'group',properties:{Members:members.map(row=>row.key),Score:i}}));
+  const missing={key:'missing',source:'member',properties:{Groups:['a']}};
+  let resolutions=0;
+  const graph=new NotionRuleModel(schema,[...groups,...members,missing],ref=>{resolutions++;return ref;});
+  for(const row of members) assert.deepEqual(graph.get(row,'Scores'),[1,0,2],'direct order before reverse-only members');
+  assert.ok(resolutions<=members.length*5,'the reverse index must also serve membership checks');
+  assert.throws(()=>graph.get(missing,'Scores'),/关联不一致/);
+});
+
+test('nested list formulas follow verified relations, scope current and index, and ignore stale snapshots',()=>{
+  const schema={
+    group:{properties:{
+      Threshold:{type:'number'},
+      Members:{type:'relation',relation:{data_source_id:'member',dual_property:{synced_property_name:'Group'}}},
+      Amount:formula('lets(active, prop("Members").filter(current.prop("Active")), active.filter(current.prop("Tasks").some(current.prop("Hours") > prop("Threshold"))).map(current.prop("Score") + index).sum())'),
+      First:formula('prop("Members").map(current.prop("Tasks").some(current.prop("Hours") > 0) and current.prop("Active")).first()')
+    }},
+    member:{properties:{Group:{type:'relation'},Active:{type:'checkbox'},Tasks:{type:'relation',relation:{data_source_id:'task'}},
+      Score:formula('prop("Tasks").map(current.prop("Hours")).sum()')}},
+    task:{properties:{Hours:{type:'number'}}},
+  };
+  const group={key:'g',source:'group',properties:{Members:['a','a','b'],Threshold:1}};
+  const a={key:'a',source:'member',properties:{Group:['g'],Active:true,Tasks:['x','y'],Score:888}};
+  const b={key:'b',source:'member',properties:{Group:['g'],Active:false,Tasks:['x']}};
+  const c={key:'c',source:'member',properties:{Group:['g'],Active:true,Tasks:['y']}};
+  const x={key:'x',source:'task',properties:{Hours:1}},y={key:'y',source:'task',properties:{Hours:3}};
+  const graph=(...rows)=>new NotionRuleModel(schema,[group,a,b,...rows],ref=>ref);
+  assert.equal(graph(c,x,y).get(group,'Amount'),8);
+  assert.equal(graph(c,x,y).get(group,'First'),true);
+  assert.throws(()=>graph(c,x).get(group,'Amount'),/未导入/);
+  assert.throws(()=>graph(x,{...y,source:'member'}).get(group,'Amount'),/跨库/);
+});
+
+test('plain lists support typed sums and first, without granting access to linked properties',()=>{
+  const row={key:'demo',source:'notes',properties:{Note:'3 alpha\n-2.5 beta'}};
+  const schema={notes:{properties:{Note:{type:'rich_text'},
+    Total:formula('prop("Note").split("\\n").map(toNumber(current.split(" ").first())).sum()'),
+    Empty:formula('[].sum()'),None:formula('[].first()'),Any:formula('[].some(true)'),
+    Bad:formula('[10,"x"].sum()'),Fake:formula('["demo"].map(current.prop("Note"))')}}};
+  const values=new NotionRuleModel(schema,[row],ref=>ref);
+  assert.equal(values.get(row,'Total'),.5);
+  assert.equal(values.get(row,'Empty'),0);
+  assert.equal(values.get(row,'None'),null);
+  assert.equal(values.get(row,'Any'),false);
+  assert.throws(()=>values.get(row,'Bad'),/数值/);
+  assert.throws(()=>values.get(row,'Fake'),/关联记录/);
+});

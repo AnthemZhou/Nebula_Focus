@@ -1057,3 +1057,48 @@ test('table preparation defers an initializing config getter without disabling f
     assert.deepEqual(f.writes,[]);
   }finally{f.close();}
 });
+
+test('workspace discovery visits each view once and leaves idle card values alone',()=>{
+  const f=fixture();try{
+    let visits=0,reads=0,attachments=0;
+    const host=f.doc.querySelector('.bases-view'),read=f.entry.getValue,attach=f.plugin.attach.bind(f.plugin);
+    f.entry.getValue=id=>{reads++;return read(id);};
+    f.plugin.attach=view=>{attachments++;return attach(view);};
+    f.app.workspace.iterateAllLeaves=visit=>{
+      visits++;visit({view:{containerEl:host,controller:{view:f.view},_children:[f.view]}});
+    };
+    f.plugin.scan();
+    const card=host.querySelector('.bui-card');
+    assert(card);assert(reads>0);
+    visits=reads=attachments=0;
+    const adapter=f.plugin.adapters.get(f.view);
+    adapter.invalidate({path:'Unrelated.md'});
+    f.plugin.scan();
+    assert.deepEqual({visits,reads,attachments},{visits:1,reads:0,attachments:1});
+    assert.equal(host.querySelector('.bui-card'),card);
+    const next=()=>host.querySelector('.bui-next-step').textContent;
+    f.fm.项目下一步='Native formula update';f.view.onDataUpdated();
+    assert.match(next(),/Native formula update/);
+    f.fm.项目下一步='New timestamp';f.file.stat.mtime++;f.plugin.scan();
+    assert.match(next(),/New timestamp/);
+    f.fm.项目下一步='Metadata only';adapter.invalidate(f.file);f.plugin.scan();
+    assert.match(next(),/Metadata only/);
+    f.fm.项目下一步='Replacement entry';f.view.orderedGroups[0].entries[0]={...f.entry};f.plugin.scan();
+    assert.match(next(),/Replacement entry/);
+    assert.deepEqual(f.writes,[]);
+  }finally{f.close();}
+});
+
+test('a truthy workspace visitor must not skip secondary windows or leave stale note controls behind',()=>{
+  const f=fixture(),popup=new JSDOM('<body></body>');
+  try{
+    const doc=popup.window.document;
+    f.app.workspace.iterateAllLeaves=visit=>{
+      for(const containerEl of [f.doc.body,doc.body])if(visit({view:{containerEl}}))break;
+    };
+    f.plugin.metaButtons.set(f.doc.createElement('div'),f.doc.createElement('button'));
+    f.plugin.scan();
+    assert(doc.body.classList.contains('bui-enabled'));
+    assert.equal(f.plugin.metaButtons.size,0);
+  }finally{popup.window.close();f.close();}
+});

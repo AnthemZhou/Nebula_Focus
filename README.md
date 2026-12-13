@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.8.0](https://img.shields.io/badge/version-1.8.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.8.0)
+[![Version 1.9.0](https://img.shields.io/badge/version-1.9.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.9.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -18,7 +18,7 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 手机「AI 记录」聊天与电脑外部 AI/CLI 接口共用字段校验、新建、更新及页面链接；支持 OpenAI、DeepSeek 和自定义兼容接口。配置与用法见 [AI 记录](docs/ai-recording.md)。
 
-1.8.0 新增[侧栏活动视图](docs/page-sidebar.md)。点击放大镜旁的时钟，即可在各分组内按最近更新时间排列，再点一次恢复原有顺序。插件启动时也减少了对云端文件的读取。
+1.9.0 改进了[侧栏搜索](docs/page-sidebar.md)，支持分批显示结果。[Notion 导入](docs/notion-backup.md)新增日期区间和分组求和柱状图。关联公式可筛选记录、读取字段并求和。
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -40,7 +40,7 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.8.0.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.9.0.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/vault)。
@@ -134,7 +134,7 @@ npm test
 
 Nebula Focus makes local Markdown easier to browse and edit. Its navigation and typography take cues from Codex, while the mobile sidebar follows ChatGPT's restrained layout. Notes remain ordinary Markdown, properties and links that AI tools can read and edit directly.
 
-Version 1.8.0 adds [Activity view](docs/page-sidebar.md). Click the clock beside Search to see recent updates first within each group. Click again to restore your previous order. Startup also reads fewer cloud files. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
+Version 1.9.0 loads [sidebar search results](docs/page-sidebar.md) in batches. [Notion imports](docs/notion-backup.md) now support date ranges and column charts with grouped sums. Formulas can filter related records, read their properties and sum the results. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -156,7 +156,7 @@ Automatic Bases, finance summaries and record layouts retain existing configurat
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.8.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.9.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/vault) in a separate test vault.

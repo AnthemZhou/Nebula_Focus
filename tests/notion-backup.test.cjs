@@ -309,3 +309,73 @@ test('workspace view bundles preserve grouping, summaries, frozen index and type
   assert(f.read('Notion 关联数据备份.md').includes(`[[Backup/${location}|样例视图]]`));
   assert.equal(f.run().status, 0); assert.equal(JSON.parse(f.read('import-report.json')).written, 0);
 });
+
+test('raw REST view lists resolve encoded property IDs and keep active filters, column order and grouping', t => {
+  const f = fixture(t);
+  const fields = f.bundle.sources[0].schema;
+  for (const [name, id] of Object.entries({'摘要':'title','金额':'Q%3Br','日期':'Dt','核对':'cb',
+      '项目':'rel','类别':'cat','计算结果':'f%3F'})) fields[name].id = id;
+  const view = {id: pageId, type: 'table', name: '待核对', data_source_id: sourceId, configuration: {
+    properties: [{property_id:'title', width:235, visible:true}, {property_id:'rel', visible:false},
+      {property_id:'Q;r', width:120, wrap:false}, {property_id:'f?', visible:true}],
+    group_by: {property_id:'cat', group_by: {group_by:'exact', sort:{type:'descending'}}},
+    frozen_column_index:0, wrap_cells:true},
+    filter: {and:[{property:'rel', relation:{contains:projectId}},
+      {property:'cb', checkbox:{equals:false}},
+      {or:[{property:'f?', formula:{number:{greater_than:0}}}, {property:'cat', select:{is_empty:true}}]}]},
+    quick_filters: {Dt:{}, cat:{select:{does_not_equal:'完成'}}},
+    sorts: [{property:'Dt',direction:'ascending'}, {property:'Q;r',direction:'descending'}]};
+  f.bundle.workspaceViews = {databases:[{id:missingId, name:'筛选视图', views:[{id:pageId}]}],
+    nativeViews:{[pageId]: view}};
+  const run = f.run(); assert.equal(run.status, 0, run.stderr);
+  const [local] = JSON.parse(f.read(`Views/${missingId}.base`)).views;
+  assert.deepEqual(local.order, [local.nebulaTable.titleColumn, 'note.金额', 'note.计算结果']);
+  assert.deepEqual(local.columnSize, {[local.nebulaTable.titleColumn]:235, 'note.金额':120});
+  assert.deepEqual(local.nebulaTable.columnWrap, {'note.金额':false});
+  assert.deepEqual(local.sort, [{property:'note.日期', direction:'ASC'}, {property:'note.金额', direction:'DESC'}]);
+  assert.deepEqual(local.groupBy, {property:'note.类别', direction:'DESC'});
+  assert.deepEqual(local.filters.and[1], {and:[{and:[
+    `list(note["项目"]).contains(link("Backup/Records/${projectSourceId}/${projectId}"))`, '!note["核对"]',
+    {or:['note["计算结果"] > 0','note["类别"].isEmpty()']} ]}, 'note["类别"] != "完成"']});
+  view.filter = {property:'unknown', select:{equals:'无效'}};
+  const bad = f.run(); assert.notEqual(bad.status, 0); assert.match(bad.stderr,/Unknown Notion property/);
+});
+
+test('a Notion sum chart preserves its axes and filter with a grouped native table fallback', t => {
+  const f = fixture(t);
+  const fields = f.bundle.sources[0].schema;
+  fields['金额'].id = 'amount%3F'; fields['类别'].id = 'category'; fields['计算结果'].id = 'calc';
+  const view = {id:pageId, type:'chart', name:'分组统计', data_source_id:sourceId, configuration:{
+    chart_type:'column', color_theme:'blue', caption:'仅统计有效项目', sort:'x_ascending',
+    x_axis:{property_id:'category', group_by:{group_by:'exact'}},
+    y_axis:{property_id:'amount?', aggregator:'sum'}},
+    filter:{property:'calc', formula:{string:{equals:'有效'}}}};
+  f.bundle.workspaceViews = {databases:[{id:missingId, name:'统计', views:[view]}], nativeViews:{}};
+  const run = f.run(); assert.equal(run.status, 0, run.stderr);
+  const [local] = JSON.parse(f.read(`Views/${missingId}.base`)).views;
+  assert.equal(local.type, 'table');
+  assert.deepEqual(local.filters.and.slice(1), ['note["计算结果"] == "有效"']);
+  assert.deepEqual(local.order, [local.nebulaTable.titleColumn, 'note.类别', 'note.金额']);
+  assert.deepEqual(local.groupBy, {property:'note.类别', direction:'ASC'});
+  assert.deepEqual(local.summaries, {'note.金额':'Sum'});
+  assert.deepEqual(local.nebulaChart, {type:'column', x:'note.类别', y:'note.金额', aggregate:'sum',
+    sort:'x_ascending', color:'blue', caption:'仅统计有效项目'});
+  view.configuration.y_axis.aggregator = 'median';
+  const bad = f.run(); assert.notEqual(bad.status, 0); assert.match(bad.stderr,/Unsupported Notion chart/);
+});
+
+test('date intervals preserve their end and timezone while keeping the sortable start date', t => {
+  const f = fixture(t);
+  const source = f.bundle.sources[0], row = source.rows[0];
+  source.schema['排期'] = {type: 'date'};
+  row['date:日期:end'] = '2026-01-05';
+  row['排期'] = {start: '2026-03-01T15:00:00', end: '2026-03-01T17:00:00', time_zone: 'Asia/Shanghai'};
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const content = f.read(note);
+  assert.match(content, /^"日期": "2026-01-01"$/m);
+  assert.match(content, /^"排期": "2026-03-01T15:00:00"$/m);
+  const ranges = JSON.parse(content.match(/^"nf_date_ranges": (.*)$/m)[1]);
+  assert.deepEqual(ranges['日期'], {start: '2026-01-01', end: '2026-01-05', time_zone: null});
+  assert.deepEqual(ranges['排期'], row['排期']);
+});

@@ -15,6 +15,8 @@ FIELD_TYPES = {
     "relation": "relation", "people": "people", "file": "attachment", "files": "attachment",
 }
 DIRECTIONS = {"ascending": "ASC", "descending": "DESC"}
+COMPARISONS = {"equals": "==", "does_not_equal": "!=", "greater_than": ">", "less_than": "<",
+               "greater_than_or_equal_to": ">=", "less_than_or_equal_to": "<="}
 
 
 def record_metadata(schema, folder, source_id):
@@ -80,6 +82,8 @@ def table_filter(rule, local_id, record_path):
         raise ValueError(f"Missing active filter value for {op}")
     if op == "checkbox_is" and isinstance(value, bool):
         return field if value else "!" + field
+    if op in COMPARISONS:
+        return field + " " + COMPARISONS[op] + " " + quote(value)
     if op in ("enum_is", "string_is", "enum_is_not"):
         return field + (" != " if op == "enum_is_not" else " == ") + quote(value)
     if op == "string_contains":
@@ -88,6 +92,78 @@ def table_filter(rule, local_id, record_path):
         path = record_path[local_id(value)].removesuffix(".md")
         return "list(" + field + ").contains(link(" + quote(path) + "))"
     raise ValueError(f"Unsupported Notion filter {op}")
+
+
+def native_filter(rule, resolve):
+    """Convert a REST view filter to the same expression tree as an MCP view."""
+    for operator in ("and", "or"):
+        if operator in rule:
+            return {"type": "group", "operator": operator,
+                    "filters": [native_filter(child, resolve) for child in rule[operator]]}
+    field = resolve(rule["property"])
+    condition = rule.get("formula", rule)
+    pairs = [(k, v) for k, v in condition.items() if k not in ("property", "type")]
+    if len(pairs) != 1 or not isinstance(pairs[0][1], dict) or len(pairs[0][1]) != 1:
+        raise ValueError("Unsupported Notion filter condition on " + field)
+    kind, comparison = pairs[0]
+    operator, value = next(iter(comparison.items()))
+    if operator == "contains" and kind in ("relation", "title", "string", "rich_text"):
+        operator = "relation_contains" if kind == "relation" else "string_contains"
+    if kind == "checkbox" and operator == "equals":
+        operator = "checkbox_is"
+    return {"property": field, "operator": operator, "value": {"value": value}}
+
+
+def native_table(view, schema, title):
+    """Resolve raw REST property IDs, which may be URL-escaped in the schema only."""
+    ids = {unquote(p["id"]): name for name, p in schema.items() if isinstance(p.get("id"), str)}
+
+    def resolve(key, name=None):
+        match = ids.get(unquote(key or "")) or name or key
+        if match not in schema:
+            raise ValueError(f"Unknown Notion property {match} in view {view['name']}")
+        return match
+
+    config = view["configuration"]
+    fields, widths = [], {}
+    for column in config.get("properties", []):
+        if column.get("visible") is False:
+            continue
+        name = resolve(column.get("property_id"), column.get("property_name"))
+        fields.append(name)
+        if column.get("width") is not None:
+            widths[name] = column["width"]
+    result = {**view, "displayProperties": fields, "columnWidths": widths,
+              "sorts": [{"property": resolve(sort["property"]), "direction": sort["direction"]}
+                        for sort in view.get("sorts") or []]}
+    filters = [native_filter(view["filter"], resolve)] if view.get("filter") else []
+    # Empty quick-filter dictionaries only pin a control to the toolbar.
+    for key, condition in (view.get("quick_filters") or {}).items():
+        if condition:
+            filters.append(native_filter({"property": key, **condition}, resolve))
+    if filters:
+        result["advancedFilter"] = (filters[0] if len(filters) == 1 else
+                                    {"type": "group", "operator": "and", "filters": filters})
+    if config.get("group_by"):
+        group = config["group_by"]
+        name = resolve(group.get("property_id"), group.get("property_name"))
+        config = {**config, "group_by": {**group, "property_name": name}}
+    if view["type"] == "chart":
+        # A chart remains a usable grouped table without the plugin.
+        x, y = config["x_axis"], config["y_axis"]
+        sort = config.get("sort", "x_ascending")
+        if (config.get("chart_type") != "column" or y.get("aggregator") != "sum"
+                or sort not in ("x_ascending", "x_descending")
+                or x.get("group_by", {}).get("group_by", "exact") != "exact"):
+            raise ValueError(f"Unsupported Notion chart configuration in {view['name']}")
+        group = resolve(x.get("property_id"), x.get("property_name"))
+        value = resolve(y.get("property_id"), y.get("property_name"))
+        result.update(type="table", displayProperties=list(dict.fromkeys([title, group, value])),
+                      summaries={value: "Sum"}, chart={"type": "column", "x": group, "y": value,
+                      "aggregate": "sum", "sort": sort, "color": config.get("color_theme", "blue"),
+                      "caption": config.get("caption") or ""})
+        config = {"group_by": {"property_name": group, "group_by": {"sort": {"type": sort[2:]}}}}
+    return result, config
 
 
 def column_wrap(config, schema, title, title_column):
@@ -107,15 +183,21 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
     """Compile one database's ordered view list. record_path values are vault-relative."""
     base = {"filters": {"and": ['file.ext == "md"', "file.inFolder(" + quote(folder + "/Records") + ")"]},
             "formulas": {}, "properties": {}, "views": []}
-    for view in views:
-        if view["type"] != "table":
-            raise ValueError(f"Unsupported Notion view type {view['type']}")
-        sid = local_id(view["dataSourceUrl"].strip("{}"))
+    for reference in views:
+        raw = native_views.get(reference["id"], reference)
+        view = reference if "dataSourceUrl" in reference and raw.get("type") != "chart" else raw
+        sid = local_id((view.get("data_source_id") or view.get("dataSourceUrl", "")).strip("{}"))
         schema = schemas[sid]["properties"]
         titles = [key for key, definition in schema.items() if definition["type"] == "title"]
         if len(titles) != 1:
             raise ValueError("Table source requires one title property")
         title = titles[0]
+        if "data_source_id" in view:
+            view, config = native_table(view, schema, title)
+        else:
+            config = raw["configuration"]
+        if view["type"] != "table":
+            raise ValueError(f"Unsupported Notion view type {view['type']}")
         formula = "Nebula标题_" + title
         col = "formula." + formula
         base["formulas"][formula] = "file.asLink(note[" + quote(title) + "])"
@@ -134,7 +216,6 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
         records = record_metadata(schema, folder, sid)
         tags = {name: ("multi" if field["type"] == "multi-select" else "single")
                 for name, field in records["fields"].items() if field.get("type") in ("multi-select", "select")}
-        config = native_views[view["id"]]["configuration"]
         local = {"type": "table", "name": view["name"], "filters": {"and": filters},
                  "order": [prop(n) for n in fields], "titleProperty": "note." + title,
                  "columnSize": {prop(n): w for n, w in view.get("columnWidths", {}).items()},
@@ -160,5 +241,8 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
             local["nebulaNotionFrozenColumnIndex"] = config["frozen_column_index"]
         if view.get("summaries"):
             local["summaries"] = {prop(n): fn for n, fn in view["summaries"].items()}
+        if view.get("chart"):
+            chart = view["chart"]
+            local["nebulaChart"] = {**chart, "x": prop(chart["x"]), "y": prop(chart["y"])}
         base["views"].append(local)
     return base

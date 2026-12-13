@@ -16,6 +16,7 @@ interface SearchResults {
   scrollTop: number;
   retry: boolean;
   timer?: number;
+  observers?: IntersectionObserver[];
 }
 const safePath = (path: string) => !path.split('/').some(part => part.startsWith('.')) && path !== 'Nebula Views' && !path.startsWith('Nebula Views/');
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -36,6 +37,7 @@ export class SidebarSearchModal extends Modal {
   private cachedResults = new Map<string, SearchResults>();
   private activeResults?: SearchResults;
   private cachedQuery?: string;
+  private pages?: PageNode[];
   private cacheDirty = false;
   private sourceListeners: (() => void)[] = [];
   private publishedQuery = '';
@@ -61,7 +63,7 @@ export class SidebarSearchModal extends Modal {
     this.input.value = this.actions.query;
     this.publishedQuery = this.input.value;
     this.renderedKey = undefined;
-    const changed = () => {this.cacheDirty = true;};
+    const changed = () => {this.cacheDirty = true; this.pages = undefined;};
     for (const ref of [this.app.vault.on('create', changed), this.app.vault.on('modify', changed),
       this.app.vault.on('delete', changed), this.app.vault.on('rename', changed)]) {
       this.sourceListeners.push(() => this.app.vault.offref(ref));
@@ -161,7 +163,13 @@ export class SidebarSearchModal extends Modal {
   private isLive(entry: SearchResults) {return !this.stopped && !this.cacheDirty && this.cachedResults.get(entry.key) === entry;}
   private discardResults(entry: SearchResults) {
     if (entry.timer !== undefined) this.contentEl.ownerDocument.defaultView?.clearTimeout(entry.timer);
+    for (const observer of entry.observers ?? []) observer.disconnect();
     this.cachedResults.delete(entry.key);
+  }
+  private searchablePages() {
+    // Reuse the full, sorted tree across keystrokes, but never after vault
+    // changes or across modal sessions. Sidebar-hidden notes remain searchable.
+    return this.pages ??= this.actions.pages().filter(node => node.kind === 'page' && node.filePath && this.safePath(node.filePath));
   }
   private clearResults() {
     for (const entry of this.cachedResults.values()) this.discardResults(entry);
@@ -199,22 +207,61 @@ export class SidebarSearchModal extends Modal {
     if (this.mode === '标签') {this.renderTags(query); return;}
     if (this.mode === '书签') {void this.renderBookmarks(query, entry); return;}
     if (this.mode === '文件列表') {this.renderFiles(query); return;}
-    const pages = this.actions.pages().filter(node => node.kind === 'page' && node.filePath && this.safePath(node.filePath));
-    const titles = pages.filter(node => node.title.toLocaleLowerCase().includes(query));
+    const pages = this.searchablePages();
+    const titles: PageNode[] = query ? [] : pages;
+    const remaining: PageNode[] = [];
+    if (query) for (const node of pages) {
+      (node.title.toLocaleLowerCase().includes(query) ? titles : remaining).push(node);
+    }
     const section = this.pane.createEl('section', {cls: 'bui-sidebar-search-section'});
     section.createEl('h3', {text: `页面 · ${titles.length}`});
-    for (const node of titles) this.pageButton(section, node);
+    this.pageResults(entry, section, titles, node => this.pageButton(section, node, 'tree'));
     if (!query) {if (!titles.length) this.note('当前库没有可搜索的页面'); return;}
+    if (!remaining.length) {if (!titles.length) this.note('没有找到匹配的页面或正文'); return;}
     const status = this.note('正在查找正文…');
     entry.timer = this.contentEl.ownerDocument.defaultView!.setTimeout(() => {
-      void this.searchBodies(pages.filter(node => !titles.includes(node)), query, entry, status, titles.length);
+      void this.searchBodies(remaining, query, entry, status, titles.length);
     }, 140);
   }
+  // Avoid creating thousands of buttons before the user can type. A real
+  // button keeps all matches accessible with a keyboard or without observers.
+  private pageResults<T>(entry: SearchResults, host: HTMLElement, items: T[], create: (item: T) => HTMLButtonElement) {
+    let cursor = 0;
+    const Observer = host.ownerDocument.defaultView?.IntersectionObserver;
+    let observer: IntersectionObserver | undefined;
+    const next = (more: Element) => {
+      if (!this.isLive(entry) || this.activeResults !== entry || !more.parentElement) return;
+      observer?.unobserve(more);
+      const focused = more === host.ownerDocument.activeElement;
+      more.remove();
+      append(focused);
+    };
+    const append = (focus = false) => {
+      const end = Math.min(cursor + 60, items.length);
+      let first: HTMLButtonElement | undefined;
+      while (cursor < end) {
+        const row = create(items[cursor++]);
+        first ??= row;
+      }
+      if (focus) first?.focus();
+      if (cursor === items.length) return;
+      const more = host.createEl('button', {cls: 'bui-sidebar-search-back', text: '显示更多', attr: {type: 'button'}});
+      more.addEventListener('click', () => next(more));
+      if (!observer && Observer) {
+        observer = new Observer(entries => {
+          for (const item of entries) if (item.isIntersecting) next(item.target);
+        }, {root: this.results, rootMargin: '0px 0px 300px'});
+        (entry.observers ??= []).push(observer);
+      }
+      observer?.observe(more);
+    };
+    append();
+  }
   private note(text: string, host = this.pane) {return host.createEl('p', {cls: 'bui-sidebar-search-note', text});}
-  private pageButton(host: HTMLElement, node: PageNode, detail = node.filePath, subpath?: string) {
+  private pageButton(host: HTMLElement, node: PageNode, layout: 'tree' | 'flat', detail = node.filePath, subpath?: string) {
     // Direct/tag search is a flattened page tree; preserve its ancestry.
     // File browsing already shows one folder, and bookmarks have their own groups.
-    const depth = this.mode === '直接搜索' || this.mode === '标签' ? node.parent.split('/').filter(Boolean).length : 0;
+    const depth = layout === 'tree' ? node.parent.split('/').filter(Boolean).length : 0;
     return this.choice(host, node.title, detail ?? '', () => {void this.openPage(node, subpath);}, undefined, depth);
   }
   private choice(host: HTMLElement, title: string, detail: string, choose: () => void, icon?: string, depth = 0) {
@@ -279,18 +326,19 @@ export class SidebarSearchModal extends Modal {
     if (found.length) {
       const section = entry.element.createEl('section', {cls: 'bui-sidebar-search-section'});
       section.createEl('h3', {text: `正文 · ${found.length}`});
-      for (const {node, excerpt} of found.sort((a, b) => a.node.filePath!.localeCompare(b.node.filePath!))) {
-        const button = this.pageButton(section, node, excerpt);
+      found.sort((a, b) => a.node.filePath!.localeCompare(b.node.filePath!));
+      this.pageResults(entry, section, found, ({node, excerpt}) => {
+        const button = this.pageButton(section, node, 'tree', excerpt);
         button.classList.add('is-body-match');
-      }
+        return button;
+      });
     } else if (!titleCount) this.note('没有找到匹配的页面或正文', entry.element);
     if (failed) {entry.retry = true; this.note(`${failed} 篇笔记暂时无法读取`, entry.element);}
   }
   private renderTags(query: string) {
     const tags = new Map<string, PageNode[]>(); let pending = 0;
-    for (const node of this.actions.pages()) {
-      if (!node.filePath || node.kind !== 'page' || !this.safePath(node.filePath)) continue;
-      const file = this.app.vault.getAbstractFileByPath(node.filePath); if (!(file instanceof TFile)) continue;
+    for (const node of this.searchablePages()) {
+      const file = this.app.vault.getAbstractFileByPath(node.filePath!); if (!(file instanceof TFile)) continue;
       const cache = this.app.metadataCache.getFileCache(file); if (!cache) {pending++; continue;}
       for (const tag of new Set(getAllTags(cache) ?? [])) {const list = tags.get(tag) ?? []; list.push(node); tags.set(tag, list);}
     }
@@ -300,7 +348,9 @@ export class SidebarSearchModal extends Modal {
       const nodes = new Map<string, PageNode>();
       for (const [tag, pages] of tags) if (tag === selected || tag.startsWith(selected + '/'))
         for (const node of pages) nodes.set(node.id, node);
-      for (const node of nodes.values()) if (node.title.toLocaleLowerCase().includes(query)) this.pageButton(this.pane, node);
+      const pane = this.pane;
+      const matches = [...nodes.values()].filter(node => node.title.toLocaleLowerCase().includes(query));
+      this.pageResults(this.activeResults!, pane, matches, node => this.pageButton(pane, node, 'tree'));
       if (!nodes.size) this.note('此标签没有可用页面');
     } else {
       const visible = [...tags].filter(([tag]) => tag.toLocaleLowerCase().includes(query)).sort(([a], [b]) => a.localeCompare(b));
@@ -327,7 +377,7 @@ export class SidebarSearchModal extends Modal {
       .sort((a, b) => Number(b instanceof TFolder) - Number(a instanceof TFolder) || a.name.localeCompare(b.name, 'zh-CN'));
     for (const entry of entries) {
       if (entry instanceof TFolder) this.choice(this.pane, entry.name, entry.path, () => {this.folder = entry.path; this.render();}, 'folder');
-      else this.pageButton(this.pane, this.node(entry));
+      else this.pageButton(this.pane, this.node(entry), 'flat');
     }
     if (!entries.length) this.note(query ? '没有找到匹配的文件' : '这个文件夹是空的');
   }
@@ -366,7 +416,7 @@ export class SidebarSearchModal extends Modal {
           if (query && !label.toLocaleLowerCase().includes(query)) continue;
           count++;
           const target = this.safePath(path) ? this.app.vault.getAbstractFileByPath(path) : null;
-          if (item.type === 'file' && target instanceof TFile) this.pageButton(host, this.node(target, title || undefined), target.path,
+          if (item.type === 'file' && target instanceof TFile) this.pageButton(host, this.node(target, title || undefined), 'flat', target.path,
             typeof item.subpath === 'string' && item.subpath.startsWith('#') ? item.subpath : undefined);
           else if (item.type === 'folder' && target instanceof TFolder) this.choice(host, label, '文件夹书签', () => {
             this.mode = '文件列表'; this.folder = target.path; this.input.value = ''; this.update();
@@ -394,6 +444,7 @@ export class SidebarSearchModal extends Modal {
   }
   onClose() {
     this.stopped = true;
+    this.pages = undefined;
     this.cancelResultTouch?.(); this.cancelResultTouch = undefined;
     this.containerEl.removeEventListener('pointerdown', this.dismissOutside);
     for (const dispose of this.sourceListeners.splice(0)) dispose();

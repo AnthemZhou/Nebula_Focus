@@ -255,3 +255,23 @@ test('tag color overrides are scoped to the Base and disappear on teardown',()=>
     f.tags.clear();assert.equal(f.doc.querySelector('[data-bui-tone]'),null);
   }finally{f.close();}
 });
+
+test('unchanged palette writes nothing, overrides update immediately and windows retain independent tags',()=>{
+  const html=table(text('note.类型','用户标签')),f=fixture(html),g=fixture(html);
+  try{
+    const root=f.doc.querySelector('.bases-view'),el=root.querySelector('.metadata-input-longtext');
+    const second=g.doc.querySelector('.metadata-input-longtext');
+    root.dataset.buiTagColors=JSON.stringify({类型:{用户标签:'blue'}});
+    f.refresh();assert.equal(el.dataset.buiTone,'blue');
+    const observer=new f.dom.window.MutationObserver(()=>{});
+    observer.observe(root,{subtree:true,attributes:true});f.refresh();
+    assert.equal(observer.takeRecords().length,0);observer.disconnect();
+    root.dataset.buiTagColors=JSON.stringify({类型:{用户标签:'red'}});
+    f.refresh();assert.equal(el.dataset.buiTone,'red');
+    f.tags.refresh(g.doc);assert(second.dataset.buiTone);assert.equal(el.dataset.buiTone,'red');
+    f.refresh();assert(second.dataset.buiTone);
+    f.tags.forget(g.doc);assert.equal(second.dataset.buiTone,undefined);assert.equal(el.dataset.buiTone,'red');
+    delete root.dataset.buiTagColors;f.refresh();
+    assert.equal(el.dataset.buiTone,ideaTone('用户标签','类型'));
+  }finally{f.close();g.close();}
+});

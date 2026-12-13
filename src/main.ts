@@ -13,7 +13,7 @@ import {OverflowFades} from './overflow-fades';
 import {DesktopHeader} from './desktop-header';
 import {LiquidGlass} from './liquid-glass';
 import {NativeTitleSync} from './native-title-sync';
-import {Plugin, type TAbstractFile, TFile, Notice, MarkdownView, Component, Menu, Modal, Platform, FileSystemAdapter, setIcon} from 'obsidian';
+import {Plugin, type TAbstractFile, type View, TFile, Notice, MarkdownView, Component, Menu, Modal, Platform, FileSystemAdapter, setIcon} from 'obsidian';
 import {compactLink, firstImage, isDueProperty, isEmpty, overdue, propertyName} from './model';
 import {IdeaTables} from './idea-table';
 import {IdeaColumnWidths} from './idea-widths';
@@ -228,7 +228,6 @@ export default class NebulaFocus extends Plugin {
     });
     // Phone UI stays compact; hiding these controls does not discard history.
     if (!nativeAppField(this.app, 'isMobile')) this.mobileActions = new MobileHistoryActions(this.creationHistory);
-    this.syncTouchMode();
     this.addCommand({id: 'undo-base-change', name: '撤销数据库操作（含新建与删除页面）',
       checkCallback: checking => this.creationHistory?.command(false, checking) ?? false});
     this.addCommand({id: 'redo-base-change', name: '重做数据库操作（含新建与删除页面）',
@@ -240,6 +239,7 @@ export default class NebulaFocus extends Plugin {
       this.presentationDocs.add(win.document); this.syncAppearanceDocuments();
     }));
     this.registerEvent(this.app.workspace.on('window-close', (_workspace, win) => {
+      this.ideaTables.forget(win.document);
       this.fontAppearance.forget(win.document);
       this.liquidGlass.forget(win.document);
       this.desktopHeader.forget(win.document); this.overflowFades.forget(win.document);
@@ -261,7 +261,7 @@ export default class NebulaFocus extends Plugin {
       this.propertyVisibility.changed(file.path);
       this.nativeFormulas.invalidate(file.path);
       this.imageCache.delete(file.path);
-      for (const adapter of this.adapters.values()) adapter.invalidate();
+      for (const adapter of this.adapters.values()) adapter.invalidate(file);
       this.schedule();
       const activeFile = this.app.workspace.getActiveFile();
       if (activeFile) this.prepareNoteDatabase(activeFile);
@@ -271,7 +271,10 @@ export default class NebulaFocus extends Plugin {
       this.nativeFormulas.invalidate(oldPath); this.nativeFormulas.invalidate(file.path);
       this.imageCache.clear(); this.schedule();
     }));
-    this.registerEvent(this.app.vault.on('delete', file => {this.propertyVisibility.changed(file.path);this.nativeFormulas.invalidate(file.path); this.schedule();}));
+    this.registerEvent(this.app.vault.on('delete', file => {
+      this.imageCache.delete(file.path);
+      this.propertyVisibility.changed(file.path); this.nativeFormulas.invalidate(file.path); this.schedule();
+    }));
     const layoutChanged = (file: TAbstractFile) => {
       if (file.name === RECORD_LAYOUT_FILE || file.path.endsWith('.base')) this.propertyVisibility.changed(file.path);
     };
@@ -285,8 +288,12 @@ export default class NebulaFocus extends Plugin {
     document.fonts?.addEventListener('loadingdone', fontsChanged);
     this.register(() => document.fonts?.removeEventListener('loadingdone', fontsChanged));
     this.registerDomEvent(window, 'resize', () => this.schedule());
-    this.registerDomEvent(document, 'focusin', () => this.schedule());
-    this.registerDomEvent(document, 'input', () => this.schedule());
+    // Chat, search and settings inputs do not affect note or table decorations.
+    const onFieldChange = (event: Event) => {
+      if (nativeElement(event.target) && event.target.closest('.bases-view, .metadata-container, .suggestion-container.mod-property-value')) this.schedule();
+    };
+    this.registerDomEvent(document, 'focusin', onFieldChange);
+    this.registerDomEvent(document, 'input', onFieldChange);
     // Replace press-and-hold zoom only on table thumbnails. Modified clicks
     // and image links keep their native navigation behaviour.
     this.registerDomEvent(document, 'mousedown', event => {
@@ -311,24 +318,29 @@ export default class NebulaFocus extends Plugin {
       this.schedule();
     }, 60_000));
     this.observer = new MutationObserver(records => {
-      let mountedBase = false;
-      const needsDiscovery = records.map(r => {
-        if (!(nativeElement(r.target))) return false;
-        if (r.target.closest('.bui-presentation, .bui-page-sidebar')) return false;
+      if (!this.active || this.disposed) return;
+      let needsDiscovery = false;
+      for (const r of records) {
+        if (!nativeElement(r.target) || r.target.closest('.bui-presentation, .bui-page-sidebar')) continue;
         // Per-table render hooks already finish virtual row decoration before
         // paint. Scrolling must not schedule another workspace scan 70ms later.
-        if (this.tableRender.owns(r.target)) return false;
-        const mounted = [...r.addedNodes].some(node => nativeElement(node) &&
-          (node.matches('.bases-view, .bases-embed, .block-language-base') || !!node.querySelector('.bases-view, .bases-embed, .block-language-base')));
-        if (mounted) {mountedBase = true; return true;}
-        return this.app.workspace.containerEl.contains(r.target) ||
+        if (this.tableRender.owns(r.target)) continue;
+        for (const node of r.addedNodes) {
+          if (!nativeElement(node)) continue;
+          const selector = '.bases-view, .bases-embed, .block-language-base';
+          if (node.matches(selector) || node.querySelector(selector)) {
+            // A newly mounted embed must be ready before the first visible frame.
+            // This scan covers both the remaining records and any pending timer.
+            window.clearTimeout(this.timer); this.timer = 0;
+            this.scan();
+            return;
+          }
+        }
+        needsDiscovery ||= this.app.workspace.containerEl.contains(r.target) ||
           !!r.target.closest('.suggestion-container.mod-property-value') ||
           [...r.addedNodes, ...r.removedNodes].some(n => nativeElement(n) && n.matches('.suggestion-container.mod-property-value'));
-      }).some(Boolean);
-      // Markdown preview mounts whole Base embeds as they enter its viewport.
-      // Discover those in this mutation microtask, before the first visible frame.
-      if (mountedBase) this.scan();
-      else if (needsDiscovery) this.schedule();
+      }
+      if (needsDiscovery) this.schedule();
     });
     this.observer.observe(document.body, {childList: true, subtree: true});
   }
@@ -438,14 +450,17 @@ export default class NebulaFocus extends Plugin {
     return record(value) ? value : {};
   }
 
-  private appearanceDocuments(): Set<Document> {
+  private appearanceDocuments(views?: View[]): Set<Document> {
     this.presentationDocs.add(document);
-    this.app.workspace.iterateAllLeaves?.(leaf => this.presentationDocs.add(leaf.view.containerEl.ownerDocument));
+    this.app.workspace.iterateAllLeaves?.(leaf => {
+      this.presentationDocs.add(leaf.view.containerEl.ownerDocument);
+      views?.push(leaf.view);
+    });
     return this.presentationDocs;
   }
 
-  private syncAppearanceDocuments() {
-    for (const doc of this.appearanceDocuments()) {
+  private syncAppearanceDocuments(docs = this.appearanceDocuments()) {
+    for (const doc of docs) {
       doc.body?.classList.toggle('bui-enabled', this.active && !this.disposed);
       this.liquidGlass.sync(doc, this.active && !this.disposed, Platform);
       doc.body?.classList.toggle('bui-touch', this.active && !this.disposed &&
@@ -506,7 +521,7 @@ export default class NebulaFocus extends Plugin {
   }
 
   schedule() {
-    if (this.disposed || this.timer) return;
+    if (this.disposed || !this.active || this.timer) return;
     this.timer = window.setTimeout(() => {this.timer = 0; this.scan();}, 70);
   }
 
@@ -617,35 +632,46 @@ export default class NebulaFocus extends Plugin {
   }
 
   private scan() {
-    if (this.disposed) return;
-    this.syncAppearanceDocuments();
-    if (!this.active) return;
-    for (const doc of this.appearanceDocuments()) {
+    if (this.disposed || !this.active) return;
+    const views: View[] = [];
+    const docs = this.appearanceDocuments(views);
+    this.syncAppearanceDocuments(docs);
+    for (const doc of docs) {
       this.propertySuggestions?.refresh(doc); this.desktopHeader.refresh(doc); this.recordingAssistant?.refreshDock(doc, this.active);
     }
     // Native drag frames only need column positions; defer decoration and
     // content measurements until the resize adapter finishes the gesture.
     if (this.ideaRows.isResizing()) return;
     const seen = new Set<unknown>();
+    const attached = new Set<unknown>();
+    const attachOnce = (view: unknown) => {
+      if (attached.has(view)) return;
+      attached.add(view);
+      this.attach(view);
+    };
     const visit = (component: unknown, depth = 0) => {
       if (!record(component) || seen.has(component) || depth > 14) return;
       seen.add(component);
-      if (record(component.controller) && component.controller.view) this.attach(component.controller.view);
-      if (component.queryController && component.config) this.attach(component);
+      if (record(component.controller) && component.controller.view) attachOnce(component.controller.view);
+      if (component.queryController && component.config) attachOnce(component);
       if (unknownArray(component._children)) for (const child of component._children) visit(child, depth + 1);
     };
-    this.app.workspace.iterateAllLeaves(leaf => {
-      const el = leaf.view.containerEl;
-      if (el.checkVisibility?.() === false) return;
-      visit(leaf.view);
+    this.propertyVisibility.prune();
+    for (const [metadata, button] of this.metaButtons) if (!metadata.isConnected || !metadata.contains(button)) {
+      button.remove(); this.metaButtons.delete(metadata);
+    }
+    for (const view of views) {
+      const el = view.containerEl;
+      if (el.checkVisibility?.() === false) continue;
+      visit(view);
       el.classList.toggle('bui-has-bases', !!el.querySelector('.bases-embed, .block-language-base'));
-      if (leaf.view instanceof MarkdownView) this.decorateNote(leaf.view);
-    });
+      if (view instanceof MarkdownView) this.decorateNote(view);
+    }
     for (const [view, adapter] of this.adapters) {
       if (!view._loaded) { adapter.destroy(); this.adapters.delete(view); }
-      else if (adapter.host.isConnected && adapter.host.checkVisibility?.() !== false) adapter.render();
+      else if (adapter.host.isConnected && adapter.host.checkVisibility?.() !== false) adapter.render(true);
     }
-    for (const doc of this.appearanceDocuments()) this.ideaTables.refresh(doc);
+    for (const doc of docs) this.ideaTables.refresh(doc);
     this.ideaTitles.prune();
     this.rowActions.prune();
     this.creationHistory?.prune();
@@ -655,16 +681,12 @@ export default class NebulaFocus extends Plugin {
     this.tableRender.prune();
     this.ideaHeaders?.prune();
     this.ideaTags.prune();
-    for (const doc of this.appearanceDocuments()) {
+    for (const doc of docs) {
       this.decorateTables(doc); this.decorateIdeaAttachments(doc); this.decorateTableImages(doc);
       this.overflowFades.refresh(doc);
     }
     for (const el of this.edgeRoots) if (!el.isConnected) {this.edgeObserver?.unobserve(el); this.edgeRoots.delete(el);}
     for (const el of this.edgeEmbeds) if (!el.isConnected) this.edgeEmbeds.delete(el);
-  }
-
-  private syncTouchMode() {
-    this.syncAppearanceDocuments();
   }
 
   attach(view: unknown) {
@@ -712,22 +734,18 @@ export default class NebulaFocus extends Plugin {
     let allowCreate = true;
     try {allowCreate = !config || !callable(config.get) || config.get('nebulaAllowCreate') !== false;}
     catch {/* A partially initialized native view will be retried after render. */}
-    root.dataset.buiAllowCreate = String(allowCreate);
+    // Rewriting even an identical data attribute wakes native observers.
+    const publish = (name: string, value?: string) => {
+      if (root.dataset[name] === value) return;
+      if (value === undefined) delete root.dataset[name];
+      else root.dataset[name] = value;
+    };
+    publish('buiAllowCreate', String(allowCreate));
     const tags = tableTags(view, profile);
-    if (tags) {
-      root.dataset.buiTagProperties = JSON.stringify(Object.keys(tags).map(key => `note.${key}`));
-      root.dataset.buiTagColors = JSON.stringify(this.ideaTags.colors(view));
-    } else {
-      delete root.dataset.buiTagProperties;
-      delete root.dataset.buiTagColors;
-    }
-    if (profile) {
-      root.dataset.buiEnhancedTable = 'true';
-      root.dataset.buiWrap = String(profile.wrap);
-    } else {
-      delete root.dataset.buiEnhancedTable;
-      delete root.dataset.buiWrap;
-    }
+    publish('buiTagProperties', tags ? JSON.stringify(Object.keys(tags).map(key => `note.${key}`)) : undefined);
+    publish('buiTagColors', tags ? JSON.stringify(this.ideaTags.colors(view)) : undefined);
+    publish('buiEnhancedTable', profile ? 'true' : undefined);
+    publish('buiWrap', profile ? String(profile.wrap) : undefined);
     for (const cell of root.querySelectorAll<HTMLElement>('.bases-td')) {
       const property = cell.dataset.property ?? '';
       applyColumnWrap(cell, profile, property);
@@ -795,7 +813,6 @@ export default class NebulaFocus extends Plugin {
     root.querySelectorAll('.bui-duplicate-heading').forEach(el => el.classList.remove('bui-duplicate-heading'));
     if (h1 && inlineTitle && inlineTitle.offsetHeight > 0 &&
         h1.textContent?.trim() === inlineTitle.textContent?.trim()) h1.classList.add('bui-duplicate-heading');
-    this.propertyVisibility.prune();
     for (const metadata of root.querySelectorAll<HTMLElement>('.metadata-container')) {
       if (view.file && !metadata.closest('.internal-embed, .markdown-embed')) this.propertyVisibility.decorate(metadata,view.file);
       const imported = !!metadata.querySelector('[data-property-key="nf_source_id"], [data-property-key="nf_source_collection"]');
@@ -833,11 +850,12 @@ export default class NebulaFocus extends Plugin {
     for (const el of this.linkLabels) if (!el.isConnected) this.linkLabels.delete(el);
     for (const el of root.querySelectorAll<HTMLElement>('.bases-td[data-property]')) {
       const prop = el.dataset.property ?? '';
-      const date = el.querySelector<HTMLInputElement>('input[type="date"], input[type="datetime-local"]');
-      el.classList.toggle('bui-overdue', isDueProperty(prop) && overdue(date?.value ?? el.textContent?.trim()));
+      const due = isDueProperty(prop);
+      const date = due ? el.querySelector<HTMLInputElement>('input[type="date"], input[type="datetime-local"]') : null;
+      el.classList.toggle('bui-overdue', due && overdue(date?.value ?? el.textContent?.trim()));
+      if (!/^(视频链接|链接|url|website)$/i.test(propertyName(prop))) continue;
       const link = el.querySelector<HTMLElement>('.external-link, .metadata-link-inner');
-      if (link && /^(视频链接|链接|url|website)$/i.test(propertyName(prop)) &&
-          !el.contains(el.ownerDocument.activeElement)) {
+      if (link && !el.contains(el.ownerDocument.activeElement)) {
         const text = link.textContent ?? '';
         const label = compactLink(text);
         if (label) {
@@ -859,8 +877,8 @@ export default class NebulaFocus extends Plugin {
     }
     root.querySelectorAll<HTMLElement>('.metadata-property[data-property-key]').forEach(el => {
       const key = el.dataset.propertyKey ?? '';
-      const date = el.querySelector<HTMLInputElement>('input[type="date"], input[type="datetime-local"]');
-      el.classList.toggle('bui-overdue', isDueProperty(key) && overdue(date?.value));
+      el.classList.toggle('bui-overdue', isDueProperty(key) &&
+        overdue(el.querySelector<HTMLInputElement>('input[type="date"], input[type="datetime-local"]')?.value));
     });
   }
 
@@ -1032,8 +1050,10 @@ class Presentation {
   private el: HTMLElement;
   private original: NativeCall;
   private wrapped: NativeCall;
-  private signature = '';
+  private layoutSignature = '';
+  private valueSignature = '';
   private signatureGroups: Group[] = [];
+  private signatureEntries: Entry[] = [];
   private signatureFiles: TFile[] = [];
   private dead = false;
   private component = new Component();
@@ -1061,7 +1081,9 @@ class Presentation {
     this.render();
   }
 
-  invalidate() {this.signature = '';}
+  invalidate(file: TFile) {
+    if (this.signatureFiles.includes(file)) this.layoutSignature = '';
+  }
 
   refreshDeadlines() {
     this.el.querySelectorAll<HTMLElement>('[data-bui-due]').forEach(field => {
@@ -1071,7 +1093,7 @@ class Presentation {
     });
   }
 
-  render() {
+  render(discovery = false) {
     if (this.dead) return;
     const view = this.view;
     let groups: Group[];
@@ -1080,27 +1102,36 @@ class Presentation {
       if (!record(data) || (data.data !== undefined && !unknownArray(data.data))) {this.fallback(); return;}
       const current: unknown = view.type === 'kanban' ? view.orderedGroups : data.groupedData;
       // Preserve native behaviour for huge collections and unknown configuration.
-      if (!groupsValid(current) || (unknownArray(data.data) && data.data.length > 500) ||
+      if ((unknownArray(data.data) && data.data.length > 500) || !groupsValid(current) ||
           (view.type === 'kanban' && !view.config.groupBy)) {this.fallback(); return;}
       groups = current;
     } catch {this.fallback(); return;}
-    let signature: string, properties: DisplayProperty[];
+    let properties: DisplayProperty[];
     try {
       const columns = displayProperties(view.config);
       if (!columns) {this.fallback(); return;}
       properties = columns;
-      signature = JSON.stringify([properties.map(({id, label}) => [id, label]),
+      const layout = JSON.stringify([properties.map(({id, label}) => [id, label]),
         !!view.isReadOnly, !!view.queryController?.isReadOnly, view.config.groupBy,
         view.config.get('image'), view.config.get('cardSize'),
         view.config.get('columnWidth'), groups.map(g => [nativeText(g.key), g.entries.map(e =>
-          [e.file.path, e.file.stat.mtime, ...properties.map(({id}) => nativeText(e.getValue(id)))])])]);
-    } catch { this.fallback(); return; }
-    const files = groups.flatMap(group => group.entries.map(entry => entry.file));
-    if (signature === this.signature && groups.length === this.signatureGroups.length &&
+          [e.file.path, e.file.stat.mtime])])]);
+      const entries = groups.flatMap(group => group.entries);
+      const sameLayout = layout === this.layoutSignature && groups.length === this.signatureGroups.length &&
         groups.every((group, index) => group === this.signatureGroups[index]) &&
-        files.length === this.signatureFiles.length && files.every((file, index) => file === this.signatureFiles[index])) return;
-    this.signature = signature;
-    this.signatureGroups = [...groups]; this.signatureFiles = files;
+        entries.length === this.signatureFiles.length && entries.every((entry, index) =>
+          entry === this.signatureEntries[index] && entry.file === this.signatureFiles[index]);
+      // Incidental workspace mutations do not change field values. Native data
+      // updates must still check formulas even if no file timestamp changed.
+      if (sameLayout && discovery) return;
+      const values = JSON.stringify(groups.map(group => group.entries.map(entry =>
+        properties.map(({id}) => nativeText(entry.getValue(id))))));
+      if (sameLayout && values === this.valueSignature) return;
+      this.layoutSignature = layout;
+      this.valueSignature = values;
+      this.signatureGroups = [...groups]; this.signatureEntries = entries;
+      this.signatureFiles = entries.map(entry => entry.file);
+    } catch { this.fallback(); return; }
     try {
       this.native.hidden = true;
       this.el.hidden = false;
@@ -1353,7 +1384,8 @@ class Presentation {
   private fallback() {
     this.native.hidden = this.originalHidden;
     this.el.hidden = true;
-    this.signature = '';
+    this.layoutSignature = this.valueSignature = '';
+    this.signatureGroups = []; this.signatureEntries = []; this.signatureFiles = [];
   }
   destroy() {
     if (this.dead) return;

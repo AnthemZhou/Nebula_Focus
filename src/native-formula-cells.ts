@@ -1,16 +1,27 @@
 import {Notice, type App, type TFile} from 'obsidian';
-import {isNativeTableView, type IdeaView, type IdeaEntry} from './idea-native';
+import {isNativeTableView, object, type IdeaView, type IdeaEntry} from './idea-native';
 import {FormulaEditor} from './notion-formula-editor';
 import {findRules, loadRuleWorkspace} from './notion-rule-workspace';
 import {renderRuleValue} from './notion-text-style';
 import {NativeRichText} from './notion-rich-text';
-import {NotionDateTimeCells} from './notion-datetime-cell';
+import {calendarParts, NotionDateTimeCells} from './notion-datetime-cell';
 import {recordDate} from './record-date';
 import {IDEA_TAG_READ_ONLY} from './idea-tag-support';
 
 type Workspace = Awaited<ReturnType<typeof loadRuleWorkspace>>;
 type Scope = {file: TFile; workspace?: Workspace};
 type Painted = {scope: Scope; path: string; key: string; element: HTMLElement};
+
+// The sortable Bases property remains a single date. The end date belongs
+// only to the imported start value, never to a new date chosen locally.
+function rangeEnd(properties: Record<string, unknown>, key: string) {
+  const ranges = properties.nf_date_ranges;
+  const span = object(ranges) && Object.hasOwn(ranges, key) && ranges[key];
+  if (!object(span) || span.start !== properties[key] || typeof span.start !== 'string' || typeof span.end !== 'string') return;
+  const start = calendarParts(span.start), end = calendarParts(span.end);
+  if (!start?.day || !end?.day || start.time || end.time || start.day > end.day) return;
+  return {start: start.day, end: end.day};
+}
 
 /** Use the same formula and palette in editable native tables and the live
  * summary. Keep the native editor in place for reuse when a row is recycled. */
@@ -20,6 +31,7 @@ export class NativeFormulaCells {
   private richText = new NativeRichText();
   private dateTimes = new NotionDateTimeCells();
   private dates = new Map<HTMLElement, {input: HTMLInputElement; path: string; key: string; day: string; saving: boolean}>();
+  private ranges = new Map<HTMLElement, HTMLElement>();
   constructor(private app: App, private redraw: () => void) {}
 
   private scope(path: string) {
@@ -79,6 +91,36 @@ export class NativeFormulaCells {
     if (!state.saving && state.day !== day) {state.input.value = day; state.day = day;}
   }
 
+  private removeRange(inner: HTMLElement) {
+    this.ranges.get(inner)?.remove();
+    this.ranges.delete(inner);
+    inner.removeEventListener('change', this.dateChanged, true);
+  }
+  private dateChanged = (event: Event) => this.removeRange(event.currentTarget as HTMLElement);
+  private paintRange(inner: HTMLElement, properties: Record<string, unknown> | undefined, key: string, live: boolean) {
+    const span = properties && rangeEnd(properties, key);
+    let label = this.ranges.get(inner);
+    if (!live) inner.querySelector('.bui-range-end')?.remove();
+    if (!span) {
+      if (label) this.removeRange(inner);
+      return;
+    }
+    const input = inner.querySelector<HTMLInputElement>('input[type=date]');
+    if (live && input && input.value !== span.start) {
+      if (label) this.removeRange(inner);
+      return;
+    }
+    if (!label || label.parentElement !== inner) {
+      label = inner.createSpan({cls:'bui-range-end'});
+      if (live) {
+        this.ranges.set(inner, label);
+        inner.addEventListener('change', this.dateChanged, true);
+      }
+    }
+    const text = '→ ' + span.end.replace(/-/g, '/');
+    if (label.textContent !== text) label.setText(text);
+  }
+
   private paint(cell: HTMLElement, path: string, prop: string, scope: Scope | undefined, view?: IdeaView, entry?: IdeaEntry) {
     const inner = cell.querySelector<HTMLElement>('.bases-table-cell');
     if (!inner) return;
@@ -101,6 +143,8 @@ export class NativeFormulaCells {
       const old = this.dates.get(inner);
       if (old) {old.input.remove(); this.dates.delete(inner);}
     }
+    if (type === 'date' || this.ranges.has(inner))
+      this.paintRange(inner, type === 'date' && !property?.nf_datetime ? row?.properties : undefined, key, !!view);
     if (previous && previous.scope === scope && previous.path === path && previous.key === key && previous.element.parentElement === inner) return;
     if (previous) {previous.element.remove(); this.painted.delete(inner);}
     if (!scope || !workspace || !row || (type !== 'formula' && type !== 'rollup')) return;
@@ -143,6 +187,7 @@ export class NativeFormulaCells {
   prune() {
     this.richText.prune();
     this.dateTimes.prune();
+    for (const [inner, label] of this.ranges) if (!inner.isConnected || label.parentElement !== inner) this.removeRange(inner);
     for (const [inner, state] of this.dates) if (!inner.isConnected || state.input.parentElement !== inner) {state.input.remove(); this.dates.delete(inner);}
     for (const [el, state] of this.painted) if (!el.isConnected || state.element.parentElement !== el) {
       state.element.remove(); this.painted.delete(el);
@@ -151,6 +196,7 @@ export class NativeFormulaCells {
   clear() {
     this.richText.clear();
     this.dateTimes.clear();
+    for (const inner of this.ranges.keys()) this.removeRange(inner);
     for (const state of this.dates.values()) state.input.remove();
     this.dates.clear();
     this.scopes.clear();

@@ -159,3 +159,13 @@ test('preferences default to startup reminders, preserve explicit opt-out, cap m
   assert.deepEqual(read.databases, paths.slice(0, 24));
   read.databases.pop(); assert.equal(source.databases.length, 30);
 });
+
+test('grouping normalizes a date once per row and sorts equivalent dates by source and line', () => {
+  let reads=0;
+  const rows=['2026-01-02','2026/01/02','2026-01-02T18:12:20+08:00',undefined,'2026-01-01'].map((date,i)=>({
+    id:i,source:i===0?'B':'A',line:10-i,get due(){reads++;return date;}
+  }));
+  const sections=reminderSections(rows,'2026-01-01');
+  assert.equal(reads,rows.length);
+  assert.deepEqual(sections.map(section=>section.rows.map(row=>row.id)),[[4],[2,1,0],[3]]);
+});
