@@ -9,7 +9,7 @@ function fixture(http, initial, image = {}) {
   const mod = {exports: {}};
   class Component {}
   class Modal {open() {} close() {}}
-  new Function('require', 'module', 'exports', 'window', 'Image', 'createEl', code)(() => ({Component, Modal, setIcon: (el, icon) => el.dataset.icon = icon, Notice: class {constructor(text) {notices.push(text);}}, requestUrl: async options => {requests.push(options); return http(options);}}), mod, mod.exports, {setTimeout, clearTimeout}, image.Image, image.createEl);
+  new Function('require', 'module', 'exports', 'window', 'Image', 'createEl', code)(() => ({Component, Modal, Platform: {isPhone: !!image.phone}, setIcon: (el, icon) => el.dataset.icon = icon, Notice: class {constructor(text) {notices.push(text);}}, requestUrl: async options => {requests.push(options); return http(options);}}), mod, mod.exports, {setTimeout, clearTimeout}, image.Image, image.createEl);
   const controller = new mod.exports.RecordingAssistant({app}, {handle: async () => ({ok: true, result: {}})}, () => stored, async config => {stored = config;});
   return {controller, app, secrets, notices, requests, config: () => stored};
 }
@@ -211,5 +211,44 @@ test('chat appends new rows without rebuilding or re-announcing existing message
     f.controller.clear(); modal.renderMessages();
     assert.equal(log.childElementCount, 2);
     assert.notEqual(log.firstElementChild, first);
+  } finally {dom.window.close();}
+});
+
+test('phone prompts only insert an editable draft and do not overwrite or send it', () => {
+  const {JSDOM} = require('jsdom');
+  const dom = new JSDOM(), doc = dom.window.document;
+  const el = dom.window.HTMLElement.prototype;
+  el.createEl = function (tag,{cls,attr,text}={}) {
+    const node = doc.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    for (const [key, value] of Object.entries(attr ?? {})) node.setAttribute(key,value);
+    this.append(node);return node;
+  };
+  el.createDiv = function (opts) {return this.createEl('div',opts);};
+  el.createSpan = function (opts) {return this.createEl('span',opts);};
+  el.empty = function () {this.replaceChildren();};
+  const f = fixture(() => {throw Error('unexpected request');}, undefined, {phone:true});
+  try {
+    f.controller.open();
+    const modal = f.controller.modal;
+    modal.modalEl = doc.body.createDiv(); modal.contentEl = modal.modalEl.createDiv();modal.setTitle=()=>{};
+    modal.onOpen();
+    const prompts = doc.querySelectorAll('.bui-ai-prompts button');
+    assert.equal(prompts.length,3);
+    assert.ok(modal.sendButton.disabled);
+    prompts[0].click();
+    assert.equal(doc.activeElement, modal.input);
+    assert.match(f.controller.state.draft,/新建/);
+    assert.equal(modal.sendButton.disabled,false);
+    const original = modal.input.value;
+    prompts[1].click();
+    assert.equal(modal.input.value, original);
+    modal.input.value = ''; modal.input.dispatchEvent(new dom.window.Event('input'));
+    assert.ok(modal.sendButton.disabled);
+    f.controller.busy=true; modal.renderStatus();
+    assert.equal(modal.sendButton.getAttribute('aria-label'),'停止');
+    assert.equal(modal.sendButton.disabled,false);
+    assert.equal(f.requests.length,0);
   } finally {dom.window.close();}
 });

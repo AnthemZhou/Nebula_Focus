@@ -63,9 +63,9 @@ export function registerFinanceMigration(plugin: Plugin) {
         const file = vault.getFileByPath(path);
         if (file) checked.delete(file);
       }
-      if (result.failed.length) new Notice('部分数据库文件未能检查或转换，可使用「转换旧版财务视图」重试。');
-      else if (report) new Notice(`已转换 ${result.converted.length} 个旧版财务视图文件`);
-    }).catch((error: unknown) => {if (active) console.error('财务视图迁移未完成', error);});
+      if (result.failed.length) new Notice('部分数据库文件未能检查或转换，可使用「转换旧版表格视图」重试。');
+      else if (report) new Notice(`已转换 ${result.converted.length} 个旧版表格视图文件`);
+    }).catch((error: unknown) => {if (active) console.error('旧版表格视图迁移未完成', error);});
     return queue;
   }
   function inspect(file: TFile | null) {
@@ -97,5 +97,5 @@ export function registerFinanceMigration(plugin: Plugin) {
       inspectEmbed(embed.getAttribute('src') ?? '', ctx.sourcePath);
     }
   });
-  plugin.addCommand({id:'migrate-legacy-finance-views', name:'转换旧版财务视图', callback:() => enqueue(() => vault.getFiles(), true)});
+  plugin.addCommand({id:'migrate-legacy-finance-views', name:'转换旧版表格视图', callback:() => enqueue(() => vault.getFiles(), true)});
 }

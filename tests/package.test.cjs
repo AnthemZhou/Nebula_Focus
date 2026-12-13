@@ -112,3 +112,22 @@ test('batch packaging preserves binary boundaries, duplicate blobs, empty files 
   assert.equal(entries['nebula-focus/src/b.bin'],bytes.toString('hex'));
   assert.equal(entries['nebula-focus/src/empty'],'');
 });
+
+test('starter kits contain only their reviewed files and never enter the plugin archive', t => {
+  const f=fixture(t);
+  for(const folder of ['Finance','Ideas','Bases','Projects','Content']){
+    f.write('examples/vault/'+folder+'/Example.md', folder);
+    f.git('add','examples/vault/'+folder+'/Example.md');
+  }
+  f.write('examples/vault/Finance/local.md','not a public example');
+  f.write('examples/vault/Projects/Example.md','unstaged');
+  const result=f.run();assert.equal(result.status,0,result.stderr);
+  const prefix='nebula-focus-1.0.0';
+  for(const [key,expected] of Object.entries({projects:['Projects'],content:['Content'],finance:['Finance'],ideas:['Bases','Ideas']})){
+    const kit=f.zip(prefix+'-template-'+key+'.zip');
+    assert.deepEqual(Object.keys(kit),expected.map(folder=>folder+'/Example.md'));
+    for(const folder of expected)assert.equal(kit[folder+'/Example.md'].text,folder);
+  }
+  assert.equal(Object.keys(f.zip(prefix+'.zip')).length,7);
+  assert.equal(readFileSync(path.join(f.root,'dist/SHA256SUMS.txt'),'utf8').trim().split('\n').length,7);
+});

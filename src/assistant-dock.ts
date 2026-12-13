@@ -1,6 +1,42 @@
 import {setIcon} from 'obsidian';
 import type {RecordingAssistant} from './assistant';
 
+/** On iOS, dismissing the keyboard can consume click. Handle a stationary
+ * release for chat navigation only. Leave submission and pickers on click. */
+export function supportPhoneNavigation(button: HTMLElement, navigate: () => void) {
+  let press: {id: number; x: number; y: number; at: number} | undefined;
+  let skipClick = false;
+  const moved = (event: PointerEvent) => press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10;
+  button.addEventListener('pointerdown', event => {
+    skipClick = event.button === 0 && event.isPrimary !== false;
+    press = skipClick ? {id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp} : undefined;
+  });
+  button.addEventListener('pointermove', event => {if (moved(event)) press = undefined;});
+  button.addEventListener('pointercancel', () => {press = undefined;});
+  button.addEventListener('pointerup', event => {
+    const tap = press && press.id === event.pointerId && !moved(event) && event.timeStamp - press.at < 600;
+    press = undefined;
+    if (tap && button.isConnected) navigate();
+  });
+  button.addEventListener('click', event => {
+    // Keyboard and accessibility activation do not have a pointer sequence.
+    if (skipClick && event.detail > 0) {event.preventDefault(); event.stopImmediatePropagation();}
+    skipClick = false;
+  }, true);
+}
+
+/** Older phone webviews need an explicit height. Keep the real textarea
+ * mounted and let CSS cap its growth when the keyboard is showing. */
+export function sizePhoneDraft(input: HTMLTextAreaElement) {
+  if (input.ownerDocument.defaultView?.CSS?.supports('field-sizing', 'content')) return;
+  const scroll = input.scrollTop;
+  input.style.removeProperty('--bui-draft-height');
+  if (input.value) {
+    input.style.setProperty('--bui-draft-height', `${input.scrollHeight}px`);
+    input.scrollTop = scroll;
+  }
+}
+
 /** Keep an independent surface: Obsidian detaches its navbar when the software
  * keyboard opens. Only mirror its drawer motion; never move a focused input.
  * Native controls stay available from the attachment menu. */
@@ -27,7 +63,10 @@ export class MobileAssistantDock {
     this.addButton = button('附件与页面操作', 'plus', () => this.menu());
     this.input = doc.createElement('textarea'); this.input.rows = 1; this.input.placeholder = '询问 AI…';
     this.input.setAttribute('aria-label', '向 AI 发送消息');
-    this.input.addEventListener('input', () => {if (!this.composing) controller.setDraft(this.input.value);});
+    this.input.addEventListener('input', () => {
+      sizePhoneDraft(this.input);
+      if (!this.composing) controller.setDraft(this.input.value);
+    });
     this.input.addEventListener('compositionstart', () => {this.composing = true;});
     this.input.addEventListener('compositionend', () => {this.composing = false; controller.setDraft(this.input.value);});
     this.input.addEventListener('keydown', event => {
@@ -40,7 +79,12 @@ export class MobileAssistantDock {
       if (files.length && controller.config.imageInput) {event.preventDefault(); controller.addFiles(files); controller.open();}
     });
     this.root.append(this.input);
-    button('查看 AI 对话', 'message-circle', () => {controller.setDraft(this.input.value); controller.open();});
+    const openChat = () => {
+      this.input.blur();
+      controller.setDraft(this.input.value);
+      controller.open();
+    };
+    supportPhoneNavigation(button('查看 AI 对话', 'message-circle', openChat), openChat);
     this.sendButton = button('发送', 'arrow-up', () => this.submit());
     this.sendButton.className = 'bui-ai-dock-send';
     this.picker = doc.createElement('input'); this.picker.type = 'file'; this.picker.accept = 'image/*'; this.picker.multiple = true; this.picker.hidden = true;
@@ -90,8 +134,9 @@ export class MobileAssistantDock {
     const doc = this.host.ownerDocument, menu = doc.createElement('div');
     menu.className = 'bui-ai-dock-menu'; menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', '附件与页面操作'); this.addButton.setAttribute('aria-expanded', 'true');
-    const add = (label: string, run: () => void, disabled = false, close = true) => {
-      const item = doc.createElement('button'); item.type = 'button'; item.textContent = label;
+    const add = (label: string, icon: string, run: () => void, disabled = false, close = true) => {
+      const item = doc.createElement('button'); item.type = 'button';
+      setIcon(item, icon); item.append(label);
       item.setAttribute('role', 'menuitem'); item.disabled = disabled;
       item.addEventListener('click', event => {
         event.preventDefault(); event.stopPropagation(); run(); if (close) this.closeMenu?.();
@@ -99,18 +144,20 @@ export class MobileAssistantDock {
       menu.append(item);
     };
     // iOS also needs the activating element to remain mounted until the picker settles.
-    add('添加截图', () => this.picker.click(), this.controller.state.busy || !this.controller.config.imageInput, false);
-    add('AI 设置', () => this.controller.openSettings());
+    add('添加截图', 'image-plus', () => this.picker.click(), this.controller.state.busy || !this.controller.config.imageInput, false);
+    add('AI 设置', 'settings', () => this.controller.openSettings());
     const controls = this.host.querySelectorAll<HTMLElement>('.mobile-navbar-actions .mobile-navbar-action');
-    const fallback: Record<string, string> = {back: '返回', forward: '前进', search: '搜索', new: '新建页面', tabs: '标签页', menu: '页面菜单'};
+    const commands: Record<string, [string, string]> = {back: ['返回', 'arrow-left'], forward: ['前进', 'arrow-right'],
+      search: ['搜索', 'search'], new: ['新建页面', 'square-pen'], tabs: ['标签页', 'panels-top-left'], menu: ['页面菜单', 'menu']};
     let separator = false;
     for (const control of controls) {
       const target = control.querySelector<HTMLElement>('button, .clickable-icon') ?? control;
-      const label = target.getAttribute('aria-label') || control.getAttribute('aria-label') ||
-        target.getAttribute('title') || Object.entries(fallback).find(([key]) => control.classList.contains(`mobile-navbar-action-${key}`))?.[1];
+      const command = Object.entries(commands).find(([key]) => control.classList.contains(`mobile-navbar-action-${key}`))?.[1];
+      const label = target.getAttribute('aria-label') || control.getAttribute('aria-label') || target.getAttribute('title') || command?.[0];
       if (!label) continue;
       if (!separator) {menu.append(doc.createElement('hr')); separator = true;}
-      add(label, () => target.click(), target.matches(':disabled, [aria-disabled="true"], .is-disabled'));
+      const icon = command?.[1] ?? Object.values(commands).find(([text]) => text === label)?.[1] ?? 'circle-ellipsis';
+      add(label, icon, () => target.click(), target.matches(':disabled, [aria-disabled="true"], .is-disabled'));
     }
     const outside = (event: Event) => {
       if (!event.composedPath().includes(menu) && !event.composedPath().includes(this.addButton)) this.closeMenu?.();
@@ -137,7 +184,7 @@ export class MobileAssistantDock {
   }
   render() {
     const {draft, busy, attachments} = this.controller.state;
-    if (!this.composing && this.input.value !== draft) this.input.value = draft;
+    if (!this.composing && this.input.value !== draft) {this.input.value = draft; sizePhoneDraft(this.input);}
     this.input.disabled = busy;
     const label = busy ? '停止' : '发送';
     if (this.sendButton.getAttribute('aria-label') !== label) {this.sendButton.setAttribute('aria-label', label); setIcon(this.sendButton, busy ? 'square' : 'arrow-up');}

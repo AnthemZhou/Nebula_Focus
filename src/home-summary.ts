@@ -1,7 +1,8 @@
+import {STATISTICS as LABELS, type Statistic} from './table-statistics';
 import {BooleanValue, NullValue, NumberValue, StringValue} from 'obsidian';
 
 export type HomeSummaryEntry = {file: {path: string}; getValue(property: string): unknown};
-export type HomeSummaryOperation = 'count' | 'sum' | 'average';
+export type HomeSummaryOperation = Statistic;
 export type HomeSummaryOptions = {operation: HomeSummaryOperation; property?: string; groupBy?: string};
 export type HomeSummaryIssue = 'missing' | 'invalid' | 'unsafe' | 'invalid-group' | 'read-error';
 export type HomeSummaryGroup = {
@@ -14,9 +15,8 @@ export type HomeSummaryResult = {
   error?: 'invalid-options' | 'read-error';
 };
 type Decimal = {units: bigint; scale: number};
-type Bucket = {label: string; total: Decimal; count: number; excluded: number};
+type Bucket = {label: string; total: Decimal; extreme?: number; count: number; excluded: number};
 const ZERO = BigInt(0), TEN = BigInt(10), MAX = BigInt(Number.MAX_SAFE_INTEGER);
-const LABELS: Record<HomeSummaryOperation, string> = {count: '记录数', sum: '合计', average: '平均值'};
 const ISSUES: Record<HomeSummaryIssue, string> = {
   missing: '数字属性为空', invalid: '不是数字属性值', unsafe: '数值超出安全范围',
   'invalid-group': '分组属性不是单个值', 'read-error': '查询值暂未取得',
@@ -147,7 +147,10 @@ export function summarizeHome(entries: readonly HomeSummaryEntry[], options: Hom
       if (operation !== 'count') {
         const value = number(item.getValue(measure));
         if (typeof value !== 'number') {reject(value, bucket); continue;}
-        bucket.total = add(bucket.total, decimal(value));
+        if (operation === 'min' || operation === 'max') {
+          const choose = operation === 'min' ? Math.min : Math.max;
+          bucket.extreme = bucket.extreme === undefined ? value : choose(bucket.extreme, value);
+        } else bucket.total = add(bucket.total, decimal(value));
       }
       bucket.count++; result.included++;
     } catch {reject('read-error', bucket);}
@@ -160,7 +163,10 @@ export function summarizeHome(entries: readonly HomeSummaryEntry[], options: Hom
       else {
         output.available = true;
         if (operation === 'count') output.value = String(bucket.count);
-        else if (operation === 'sum') output.value = fixed(bucket.total.units, bucket.total.scale);
+        else if (bucket.extreme !== undefined) {
+          const {units, scale} = decimal(bucket.extreme);
+          output.value = fixed(units, scale);
+        } else if (operation === 'sum') output.value = fixed(bucket.total.units, bucket.total.scale);
         else Object.assign(output, quotient(bucket.total, bucket.count));
       }
     }
@@ -172,8 +178,8 @@ export function summarizeHome(entries: readonly HomeSummaryEntry[], options: Hom
 type CreationWindow = Window & {createEl: typeof createEl; createFragment: typeof createFragment};
 const rendered = new WeakMap<HTMLElement, {signature: string; children: ChildNode[]}>();
 /** Theme classes are supplied by Home; no note content or native rows change. */
-export function renderHomeSummary(host: HTMLElement, result: HomeSummaryResult): void {
-  const signature = JSON.stringify(result);
+export function renderHomeSummary(host: HTMLElement, result: HomeSummaryResult, caption = ''): void {
+  const signature = JSON.stringify([caption, result]);
   const previous = rendered.get(host);
   if (previous?.signature === signature && previous.children.length === host.childNodes.length &&
       previous.children.every((child, index) => host.childNodes[index] === child)) return;
@@ -185,7 +191,10 @@ export function renderHomeSummary(host: HTMLElement, result: HomeSummaryResult):
     if (text !== undefined) el.textContent = text;
     parent.appendChild(el); return el;
   };
-  add(fragment, 'p', 'nf-home-summary-scope', `当前筛选 · ${result.rows} 条 · ${result.included} 条计入`);
+  if (caption && caption !== LABELS[result.operation]) add(fragment, 'strong', 'nf-statistics-heading', caption);
+  if (!caption || result.excluded || result.rows !== result.included) {
+    add(fragment, 'p', 'nf-home-summary-scope', `当前筛选 · ${result.rows} 条 · ${result.included} 条计入`);
+  }
   if (result.error) add(fragment, 'p', 'nf-home-summary-error', result.error === 'invalid-options'
     ? '未取得：请选择有效的统计方式和数字属性。' : '未取得：部分查询值暂时无法读取，请等待数据库刷新。');
   else {

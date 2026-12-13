@@ -1,7 +1,7 @@
 {
   "name": "nebula-focus",
-  "version": "1.9.0",
-  "description": "Codex-like workspace for Markdown and Bases, with a focused page sidebar, compact tables and inline editing.",
+  "version": "1.10.0",
+  "description": "Organize Markdown notes, build custom Bases views and capture records with optional AI assistance.",
   "main": "main.js",
   "license": "GPL-3.0-only",
   "author": "Shengyu Zhou",

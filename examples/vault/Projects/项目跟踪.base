@@ -1,0 +1,39 @@
+filters:
+  and:
+    - file.inFolder("Projects/Tasks")
+    - file.ext == "md"
+formulas:
+  任务: 'file.asLink(if(note["任务"], note["任务"], file.name))'
+nebulaRecords:
+  folder: Projects/Tasks
+  defaults:
+    状态: 待开始
+  fields:
+    任务: {type: text}
+    状态: {type: select, options: [待开始, 进行中, 已完成]}
+    阶段: {type: select, options: [调研, 设计, 测试]}
+    预计工时: {type: number}
+    截止日期: {type: date}
+views:
+  - type: table
+    name: 全部任务
+    order: [formula.任务, note.状态, note.阶段, note.预计工时, note.截止日期]
+    columnSize:
+      formula.任务: 260
+    nebulaTable:
+      titleColumn: formula.任务
+      titleProperty: 任务
+      tags: {状态: single, 阶段: single}
+      wrap: true
+      attachments: []
+    nebulaSummary: sum
+    nebulaSummaryProperty: note.预计工时
+    nebulaSummaryGroupBy: note.阶段
+  - type: table
+    name: 未完成
+    filters:
+      and:
+        - 'note["状态"] != "已完成"'
+    order: [formula.任务, note.状态, note.截止日期, note.预计工时]
+    nebulaSummary: count
+    nebulaSummaryGroupBy: note.状态

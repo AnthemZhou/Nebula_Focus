@@ -14,6 +14,12 @@
     {
       "type": "table",
       "showSummaries": true,
+      "nebulaSummary": "money",
+      "incomeValue": "收入",
+      "expenseValue": "支出",
+      "amountProperty": "note.金额",
+      "currencyProperty": "note.币种",
+      "directionProperty": "note.方向",
       "scopeNote": "只查看已确认流水；月度现金净额不代表利润。展示列的现金流入／流出是导入快照，汇总使用本地金额和方向。",
       "name": "按月看现金收支",
       "titleProperty": "note.流水摘要",

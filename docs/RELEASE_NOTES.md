@@ -1,19 +1,19 @@
-# Nebula Focus 1.9.0
+# Nebula Focus 1.10.0
 
 ## 中文
 
-- 侧栏搜索每批显示 60 条结果。滚动到列表底部或选择「显示更多」即可继续浏览。输入关键词时会搜索全部可用页面。切换页面时复用侧栏索引，减少重复扫描。
-- 导入 Notion 视图时，保留支持的筛选条件、列顺序和分组。日期区间显示起止日期，仍可按开始日期排序。分组求和柱状图跟随表格筛选更新，下方的明细表可直接编辑。
-- 公式可以用 `filter` 筛选关联记录，再用 `map` 和 `current.prop` 读取字段并用 `sum` 求和。也支持 `first` 和 `some`。公式预览会检查关联字段的访问范围。
-- 改善手机输入框的焦点保持。读取截图期间取消发送会停止后续保存和请求。聊天窗口只追加新消息，保留已有内容。
+- 在 Bases 的「配置视图」中打开「视图统计」，可以按当前筛选结果统计记录数、合计、平均值、最小值和最大值。每个视图都能独立选择分组字段，并查看哪些记录未计入。
+- 新增[项目跟踪和内容排期示例](https://github.com/AnthemZhou/Nebula_Focus/tree/1.10.0/examples)。示例使用虚构数据，可按需复制。安装插件不会向库里添加示例笔记。
+- 手机提醒页将待处理数量和数据库入口放在同一行。轻点「待处理」即可收起整组任务。数据库名与视图名相同时只显示一次。
+- 手机 AI 底栏可展开至三行，切换到对话窗口时保留草稿。「新建任务」「记录灵感」「更新进度」会填入可编辑的提示语，轻点发送后才会提交。
 
-需要 Obsidian 1.14.5 或更高版本。手动安装请将 `nebula-focus-1.9.0.zip` 完整解压到库的 `.obsidian/plugins/` 目录，让 `LXGWWenKai-Regular.woff2` 与 `main.js` 位于同一文件夹。升级时保留已有的 `data.json`。
+需要 Obsidian 1.14.5 或更高版本。手动安装请将 `nebula-focus-1.10.0.zip` 完整解压到库的 `.obsidian/plugins/` 目录，让 `LXGWWenKai-Regular.woff2` 与 `main.js` 位于同一文件夹。升级时保留已有的 `data.json`。
 
 ## English
 
-- Sidebar search displays 60 results at a time. Scroll to the bottom or choose Show more. Queries cover all eligible pages. Switching pages reuses the sidebar index to reduce repeated scans.
-- Notion view imports preserve supported filters, column order and grouping. Date ranges display both dates and sort by start date. Column charts show grouped sums for the filtered rows and keep the underlying table editable.
-- Formulas can filter related records with `filter`, read fields with `map` and `current.prop`, and total the results with `sum`. They also support `first` and `some`. The preview checks which related fields a formula can access.
-- The mobile composer keeps input focus more reliably. Canceling while a screenshot is being read stops the attachment save and request. Chat appends new messages without rebuilding the conversation.
+- Configure a count, sum, average, minimum or maximum for each Bases table view. Statistics follow the current filters. Choose a grouping property and inspect excluded records.
+- Try the new [project tracker and publishing calendar](https://github.com/AnthemZhou/Nebula_Focus/tree/1.10.0/examples). These optional examples use fictional data and stay outside the plugin installer.
+- On phones, tap the pending count to collapse reminders. Database controls share the same row, and matching database and view titles appear only once.
+- The mobile AI composer expands to three lines and keeps your draft when you switch to chat. Shortcuts for tasks, ideas and progress updates fill in editable prompts. You decide when to send them.
 
-Requires Obsidian 1.14.5 or later. For manual installation, extract the entire `nebula-focus-1.9.0.zip` into your vault’s `.obsidian/plugins/` directory. Keep `LXGWWenKai-Regular.woff2` next to `main.js` and preserve your existing `data.json` when upgrading.
+Requires Obsidian 1.14.5 or later. For manual installation, extract the entire `nebula-focus-1.10.0.zip` into your vault’s `.obsidian/plugins/` directory. Keep `LXGWWenKai-Regular.woff2` next to `main.js` and preserve your existing `data.json` when upgrading.

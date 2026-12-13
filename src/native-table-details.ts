@@ -9,6 +9,8 @@ type ScopeNote = {el: HTMLElement; body: HTMLElement; details?: HTMLDetailsEleme
 function compactScope(view: unknown, root: HTMLElement): boolean {
   try {
     if (!isIdeaViewMetadata(view) || view.config.get?.('showSummaries') !== true) return false;
+    const mode = view.config.get('nebulaSummary');
+    if (mode != null && mode !== 'money') return false;
     const callout = root.closest('.callout[data-callout="info"]');
     const content = callout?.querySelector<HTMLElement>(':scope > .callout-content');
     if (!content) return false;

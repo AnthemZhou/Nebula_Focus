@@ -1,24 +1,28 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.9.0](https://img.shields.io/badge/version-1.9.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.9.0)
+[![Version 1.10.0](https://img.shields.io/badge/version-1.10.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.10.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
 
-为 Markdown 与 Bases 提供 Codex-like 工作区：清晰的页面侧栏、提醒事项、紧凑表格与原位编辑。
+**Obsidian 的通用工作区** · 用 Markdown 写笔记，用 Bases 管理数据，按需接入 AI。
 
-A Codex-like workspace for Markdown and Bases, with focused navigation, reminders, compact tables and inline editing.
+**A flexible workspace for Obsidian** · Write in Markdown, organize records with Bases and connect an AI assistant when you need one.
 
 [中文](#中文) · [English](#english) · [下载 / Downloads](https://github.com/AnthemZhou/Nebula_Focus/releases) · [反馈 / Issues](https://github.com/AnthemZhou/Nebula_Focus/issues)
 
 ## 中文
 
-Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界面参考 Codex 的导航与排版，手机侧栏借鉴 ChatGPT 的简洁布局；资料仍保存为普通 Markdown、属性和链接，AI 可以直接读取与编辑这些数据。
+用同一组笔记搭建不同视图。项目负责人可以按阶段查看工时，创作者可以按渠道查看发布效果，读者可以把资料和读书笔记连在一起。你决定字段、筛选条件和计算规则。
 
-手机「AI 记录」聊天与电脑外部 AI/CLI 接口共用字段校验、新建、更新及页面链接；支持 OpenAI、DeepSeek 和自定义兼容接口。配置与用法见 [AI 记录](docs/ai-recording.md)。
+- **浏览与编辑**　用[页面侧栏](docs/page-sidebar.md)、搜索和提醒找到正在跟进的工作。用表格、看板或画廊查看同一批笔记。
+- **数据库与公式**　用标签、关联、公式和[视图统计](docs/view-statistics.md)整理记录。[Notion 导入](docs/notion-backup.md)支持部分视图配置、日期区间和分组求和柱状图。
+- **可选的 AI 记录**　手机可发送文字和截图，电脑可用外部 AI 与 [Obsidian CLI](docs/ai-recording.md)。两者都按数据库字段校验写入，并返回页面链接。
 
-1.9.0 改进了[侧栏搜索](docs/page-sidebar.md)，支持分批显示结果。[Notion 导入](docs/notion-backup.md)新增日期区间和分组求和柱状图。关联公式可筛选记录、读取字段并求和。
+从现有库开始，或单独选用[项目跟踪](examples/vault/Projects)、[内容排期](examples/vault/Content)、[想法收集](examples/vault/Bases)和[收支管理](examples/vault/Finance)示例。[模板说明](examples/README.md)列出了各自所需的文件。安装插件不会导入示例。
+
+> 1.10.0 新增[视图统计](docs/view-statistics.md)。手机上轻点「待处理」可收起整组提醒，给表格留出更多空间。
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -34,16 +38,16 @@ Nebula Focus 让本地 Markdown 成为更容易浏览和编辑的工作区。界
 - **一致的阅读外观。** 正文、表格和侧栏采用协调的字号与颜色，阅读和编辑模式统一文字行距基线。可选 **Codex 系统字体**或内置 **霞鹜文楷 / LXGW WenKai**，无需联网或安装系统字体；代码仍使用等宽字体。随时切回 Obsidian 原生外观。
 - **桌面外部归档。** 从页面右键菜单将暂时不用的页面或项目归档到库外：先复制并校验，再将源文件移入库内回收站。管理器可以浏览与恢复；手机不显示归档入口。
 
-自动 Base、财务汇总与记录详情继续支持已有配置。打开 Markdown 时复用已有视图，或生成只查询当前笔记／同名目录直接子页的外部 Base。收支按币种分别汇总，关联通过 Markdown 链接访问；导入时保存公式和汇总快照。有本地规则文件时，可显示实时核算，或按需更新 Markdown 中的计算字段。详见[自动数据视图](docs/automatic-bases.md)、[财务表格](docs/finance-view.md)与[记录详情](docs/record-layout.md)。
+打开笔记时可复用已有数据库，也可按当前笔记或同名目录创建[自动数据视图](docs/automatic-bases.md)。[记录详情](docs/record-layout.md)可展示所选字段和关联记录。视图布局与计算规则单独保存，笔记正文可直接阅读。
 
 ### 安装
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.9.0.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.10.0.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
-4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/vault)。
+4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/README.md)。
 
 更新时保留现有 `data.json`，用新版压缩包内的运行文件覆盖同名文件，再重载插件。使用早期 `native-reading-ui` 开发插件的库，应先停用旧插件；如需迁移候选顺序，在两个插件均停用时复制旧 `data.json`。
 
@@ -132,9 +136,15 @@ npm test
 
 ## English
 
-Nebula Focus makes local Markdown easier to browse and edit. Its navigation and typography take cues from Codex, while the mobile sidebar follows ChatGPT's restrained layout. Notes remain ordinary Markdown, properties and links that AI tools can read and edit directly.
+One set of notes can power several views. Track estimated hours by project phase, compare posts by channel or link reading notes to their sources. Choose your own properties, filters and calculations.
 
-Version 1.9.0 loads [sidebar search results](docs/page-sidebar.md) in batches. [Notion imports](docs/notion-backup.md) now support date ranges and column charts with grouped sums. Formulas can filter related records, read their properties and sum the results. See [AI recording and CLI](docs/ai-recording.md) for mobile capture and desktop automation.
+- **Find and edit notes.** Use the [sidebar](docs/page-sidebar.md), search and reminders to return to work in progress. Browse the same records in a table, board or gallery.
+- **Build database views.** Combine tags, relations, formulas and [view statistics](docs/view-statistics.md). [Notion imports](docs/notion-backup.md) support selected view settings, date ranges and column charts with grouped sums.
+- **Capture records with optional AI.** Send text and screenshots on mobile or use an external assistant with the [Obsidian CLI](docs/ai-recording.md) on desktop. Both validate fields against the selected database and return a link to the saved note.
+
+Start with existing notes or choose a [project tracker](examples/vault/Projects), [publishing calendar](examples/vault/Content), [idea inbox](examples/vault/Bases) or [cash flow example](examples/vault/Finance). The [template guide](examples/README.md) lists the files to copy. Installing the plugin leaves all examples out of your vault.
+
+> Version 1.10.0 adds [view statistics](docs/view-statistics.md). On phones, tap the pending count to collapse reminders and make room for your tables.
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -150,16 +160,16 @@ Version 1.9.0 loads [sidebar search results](docs/page-sidebar.md) in batches. [
 - **Consistent reading.** Notes, tables and the sidebar share coordinated typography and colors, with a common text-leading baseline across reading and editing. Choose the **Codex system font** or bundled **LXGW WenKai**, both available offline without installing fonts; code stays monospace. Native Obsidian appearance remains one shortcut away.
 - **Desktop external archives.** Archive unused pages or projects outside the vault through their context menu. Files are copied and verified before sources move to the vault trash. The manager can browse and restore them; mobile has no archive controls.
 
-Automatic Bases, finance summaries and record layouts retain existing configurations. Opening Markdown reuses a Base or creates an external view scoped to the note or its same-stem folder's direct children. Cash-flow summaries separate currencies and related records use Markdown links. Imported formula and rollup values are saved as snapshots. With a local rules file, records can display live calculations or update their Markdown working fields on demand. See [automatic data views](docs/automatic-bases.md), [finance tables](docs/finance-view.md) and [record layouts](docs/record-layout.md).
+Opening a note can reuse an existing Base or create an [automatic view](docs/automatic-bases.md) for the note or its matching folder. Use [record layouts](docs/record-layout.md) to show selected fields and related records. View settings and calculation rules stay separate from the note body.
 
 ### Installation
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.9.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.10.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
-4. Open an existing note or Base, or try the [fictional examples](examples/vault) in a separate test vault.
+4. Open an existing note or Base, or try the [fictional examples](examples/README.md) in a separate test vault.
 
 When updating, keep `data.json`, copy the runtime files from the new archive over the installed ones and reload the plugin. Disable the old `native-reading-ui` development plugin first if present; transfer its `data.json` with both plugins disabled when retaining old candidate ordering.
 

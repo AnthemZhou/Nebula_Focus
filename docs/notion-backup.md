@@ -1,8 +1,8 @@
 # Linked Notion samples / Notion 关联数据样例
 
-`scripts/import-notion-backup.py` turns an explicitly collected Notion sample into native Markdown properties, linked records and Bases tables. It runs offline with Python 3 and does not fetch credentials or change Notion. Keep real financial bundles and generated vaults outside the public repository, or in the ignored `dist/` directory.
+`scripts/import-notion-backup.py` turns an explicitly collected Notion sample into native Markdown properties, linked records and Bases tables. It runs offline with Python 3 and does not fetch credentials or change Notion. Keep private exports and generated vaults outside the source repository.
 
-此脚本将已采集的 Notion 样例转为原生 Markdown 属性、记录之间的双向可追踪链接和 Bases 表格。它不会联网、修改 Notion 或猜算财务规则。真实财务数据只存放在私人库或被 Git 忽略的 `dist/` 中。
+此脚本将已采集的 Notion 样例转为原生 Markdown 属性、记录之间的双向可追踪链接和 Bases 表格。转换过程在本地运行，保留 Notion 原件。请将私人导出文件与生成的资料库保存在代码仓库之外。
 
 ```sh
 python3 scripts/import-notion-backup.py \
@@ -59,7 +59,7 @@ The caller collects schemas and rows before importing. IDs may be UUIDs, Notion 
 - `assets`: source reference → `{ "path": "/absolute/downloaded/file.pdf", "sha256": "optional expected hash", "name": "optional readable filename.pdf" }`. Downloaded files are copied with content-addressed names. An explicit nonempty `name` adds a readable wiki-link alias in attachment properties, such as `[[Backup/Attachments/<hash>.pdf|凭证.pdf]]`; the filename on disk stays hash-based. Without `name`, existing unaliased links are unchanged. Brackets, pipes and line breaks in names are replaced with spaces, repeated whitespace is collapsed, and Unicode is retained. Notion's encoded `file://` descriptors are never treated as local disk paths.
 - Optional `rootPageId`: links the entrypoint to an included original root page.
 
-`computed` 必须传入实际取得的结果，未取得时保持空映射。脚本不会将未取得的金额视为零。附件只能使用已经下载的本地文件；未下载的 Notion 附件明确显示为缺失。
+`computed` 必须传入实际取得的结果，未取得时保持空映射。脚本不会将未取得的数值视为零。附件只能使用已经下载的本地文件；未下载的 Notion 附件明确显示为缺失。
 
 附件的可选 `name` 只改变属性中的链接显示名称，不改变哈希文件路径或正文。中文名称会保留，`[]|` 与换行会替换为空格；清理后名称为空时使用原先不带别名的链接。重复导入仍遵守哈希检查，本地手工修改不会因附件改名而被覆盖。
 

@@ -261,3 +261,26 @@ test('opt-in ledger read and filtered query recalculate from all current records
   error(await f.call({action:'read',path:'Records/item.md',computed:['项目']}),'invalid_computed');
   error(await f.call({action:'create',computed:true,title:'示例',requestId:'example'}),'invalid_computed');
 });
+
+test('standalone project and publishing kits declare usable schemas and support an independent record lifecycle',async()=>{
+  const fs=require('node:fs');
+  for(const [database,view,titleKey,folder,properties,patch] of [
+    ['Projects/项目跟踪.base','全部任务','任务','Projects/Tasks',{阶段:'设计',预计工时:2},{状态:'已完成'}],
+    ['Content/发布计划.base','选题排期','选题','Content/Posts',{渠道:'专栏',浏览量:0},{进度:'制作中'}],
+  ]){
+    const f=fixture();
+    f.add(database,fs.readFileSync('examples/vault/'+database,'utf8'));
+    f.files.set(folder,new TFolder(folder));
+    const call=async(action,fields={})=>good(await f.call({database,view,action,...fields}));
+    const schema=await call('schema');
+    assert.equal(schema.titleProperty,titleKey);
+    assert.equal(schema.folder,folder);assert.equal(schema.canCreate,true);
+    const {path,markdownLink}=await call('create',{title:'模板试用',requestId:'test-template-001',properties});
+    assert.equal(path,folder+'/模板试用.md');assert.ok(markdownLink);
+    const current=await call('read',{path});
+    assert.equal(current.properties[titleKey],'模板试用');
+    await call('update',{path,expectedRevision:current.revision,properties:patch});
+    const next=await call('read',{path});
+    for (const [key,value] of Object.entries({...properties,...patch})) assert.equal(next.properties[key],value);
+  }
+});

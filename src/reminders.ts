@@ -1,4 +1,4 @@
-import {Component, FuzzySuggestModal, ItemView, MarkdownRenderer, Notice, Platform, Plugin, TFile, WorkspaceTabs, setIcon, type WorkspaceLeaf} from 'obsidian';
+import {Component, FuzzySuggestModal, ItemView, MarkdownRenderer, Menu, Notice, Platform, Plugin, TFile, WorkspaceTabs, setIcon, type WorkspaceLeaf} from 'obsidian';
 import {formatReminderDate, noteReminders, readReminderPreferences, reminderDay, reminderSections, reminderTitle, type Reminder, type ReminderPreferences} from './reminder-model';
 import type {RightWorkspaceController} from './right-workspace';
 
@@ -187,10 +187,27 @@ export class RemindersView extends ItemView {
   private databaseSignature = '';
   private titleEl?: HTMLElement;
   private titleInput?: HTMLInputElement;
+  private pendingCount?: HTMLElement;
   constructor(leaf: WorkspaceLeaf, readonly host: RemindersController) {super(leaf);}
   getViewType() {return REMINDERS_VIEW;}
   getDisplayText() {return this.host.displayName;}
   getIcon() {return 'list-todo';}
+  onPaneMenu(menu: Menu, source: string) {
+    super.onPaneMenu(menu, source);
+    if (Platform.isPhone) menu.addItem(item => item.setTitle('重命名提醒事项').setIcon('pencil').onClick(() => this.beginRename()));
+  }
+  private detachBase(path: string) {
+    void this.host.update(state => ({...state, databases: state.databases.filter(item => item !== path)}));
+  }
+  private databaseMenu(event: MouseEvent) {
+    const menu = new Menu();
+    menu.addItem(item => item.setTitle('添加数据库').setIcon('plus').onClick(() => this.host.chooseDatabase()));
+    for (const path of this.host.preferences.databases) {
+      const name = this.app.vault.getFileByPath(path)?.basename ?? path;
+      menu.addItem(item => item.setTitle(`移除引用 · ${name}`).setIcon('unlink').onClick(() => this.detachBase(path)));
+    }
+    menu.showAtMouseEvent(event);
+  }
   async onOpen() {
     this.databaseSignature = '';
     this.titleInput = undefined;
@@ -201,8 +218,26 @@ export class RemindersView extends ItemView {
     this.titleEl.addEventListener('keydown', event => {
       if (event.target === this.titleEl && (event.key === 'Enter' || event.key === ' ')) {event.preventDefault(); this.beginRename();}
     });
-    header.createEl('button', {text: '添加数据库'}).addEventListener('click', () => this.host.chooseDatabase());
-    this.contentEl.createEl('p', {cls: 'nf-reminders-description', text: '来自笔记中的未完成任务与截止日期。点开来源继续处理。'});
+    if (Platform.isPhone) {
+      // The phone navigation bar already displays the editable page title.
+      const toggle = header.createEl('button', {cls: 'nf-reminders-toggle', attr: {'aria-expanded': 'true'}});
+      toggle.createSpan({text: '待处理'});
+      this.pendingCount = toggle.createSpan({cls: 'nf-reminders-total'});
+      setIcon(toggle.createSpan(), 'chevron-down');
+      toggle.addEventListener('click', () => {
+        if (!this.list) return;
+        this.list.hidden = !this.list.hidden;
+        toggle.setAttribute('aria-expanded', String(!this.list.hidden));
+      });
+      const manage = header.createEl('button', {cls: 'nf-reminders-manage', attr: {'aria-label': '管理数据库', 'aria-haspopup': 'menu'}});
+      setIcon(manage.createSpan(), 'table-2');
+      manage.createSpan({text: '数据库'});
+      setIcon(manage.createSpan(), 'chevron-down');
+      manage.addEventListener('click', event => this.databaseMenu(event));
+    } else {
+      header.createEl('button', {text: '添加数据库'}).addEventListener('click', () => this.host.chooseDatabase());
+      this.contentEl.createEl('p', {cls: 'nf-reminders-description', text: '来自笔记中的未完成任务与截止日期。点开来源继续处理。'});
+    }
     this.list = this.contentEl.createDiv({cls: 'nf-reminders-list'});
     this.databases = this.contentEl.createDiv({cls: 'nf-reminder-databases'});
     this.renderReminders(); this.renderDatabases(); this.host.requestRefresh();
@@ -242,6 +277,7 @@ export class RemindersView extends ItemView {
   }
   renderReminders() {
     if (!this.list) return;
+    if (this.pendingCount) this.pendingCount.textContent = this.host.loading && !this.host.rows.length ? '…' : String(this.host.rows.length);
     this.list.replaceChildren();
     if (this.host.error) this.list.createEl('p', {cls: 'nf-reminders-description', text: this.host.error});
     if (!this.host.rows.length) {this.list.createEl('p', {cls: 'nf-reminders-empty', text: this.host.loading ? '正在读取提醒…' : '目前没有未完成任务或待处理的截止日期。'}); return;}
@@ -279,10 +315,26 @@ export class RemindersView extends ItemView {
       const file = this.app.vault.getFileByPath(path), section = this.databases.createEl('section', {cls: 'nf-reminder-database'});
       const header = section.createDiv({cls: 'nf-reminder-database-header'});
       header.createEl('h2', {text: file?.basename ?? path.split('/').at(-1) ?? path});
-      const remove = header.createEl('button', {cls: 'clickable-icon', attr: {'aria-label': '从提醒事项移除此数据库'}}); setIcon(remove, 'x');
-      remove.addEventListener('click', () => {void this.host.update(state => ({...state, databases: state.databases.filter(item => item !== path)}));});
+      if (!Platform.isPhone) {
+        const remove = header.createEl('button', {cls: 'clickable-icon', attr: {'aria-label': '从提醒事项移除此数据库'}}); setIcon(remove, 'x');
+        remove.addEventListener('click', () => this.detachBase(path));
+      }
       const embed = section.createDiv({cls: 'nf-reminder-base'});
       if (!file) {embed.textContent = '找不到原数据库；移除此引用不会删除记录。'; continue;}
+      if (Platform.isPhone) {
+        // The embed can mount after MarkdownRenderer resolves, or replace
+        // its toolbar on a view switch. Ignore edits inside the grid.
+        const syncHeading = () => {
+          const button = embed.querySelector('.bases-header .bases-toolbar-views-menu .text-icon-button');
+          const name = (button?.querySelector('.text-button-label') ?? button)?.textContent?.trim();
+          header.hidden = name === file.basename;
+        };
+        const observer = new MutationObserver(records => {
+          if (records.some(record => !record.target.parentElement?.closest('.bases-tbody, .bases-cards-container'))) syncHeading();
+        });
+        observer.observe(embed, {subtree: true, childList: true, characterData: true});
+        component.register(() => observer.disconnect());
+      }
       void MarkdownRenderer.render(this.app, `![[${path}]]`, embed, path, component).catch(() => {
         if (embed.isConnected) embed.textContent = '数据库暂时无法显示，请从原生文件列表打开检查。';
       });
@@ -290,7 +342,7 @@ export class RemindersView extends ItemView {
   }
   async onClose() {
     this.host.views.delete(this);
-    this.titleInput = undefined; this.titleEl = undefined;
+    this.titleInput = undefined; this.titleEl = undefined; this.pendingCount = undefined;
     if (this.databaseComponent) this.removeChild(this.databaseComponent);
     this.databaseComponent = undefined; this.contentEl.replaceChildren();
   }

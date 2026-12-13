@@ -1,4 +1,4 @@
-// Parse the declarative subset used by imported Notion finance schemas. A new
+// Parse the declarative subset used by imported Notion schemas. A new
 // operator or function must fail visibly, including inside an unchosen branch.
 import {displayRuleValue, isStyled, joinText, styleText, type RuleValue} from './notion-text-style';
 export {displayRuleValue, type RuleValue} from './notion-text-style';

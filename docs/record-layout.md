@@ -2,7 +2,7 @@
 
 English | [中文](#中文)
 
-A record layout adds source metrics and related-record tabs to Nebula Focus's read-only record inspector. It does not rewrite notes, calculate Notion formulas, or replace native Bases. Use native `.base` views for the main ledger and editing; use this inspector to follow a project's connected records.
+A record layout adds source metrics and related-record tabs to Nebula Focus's read-only record inspector. It does not rewrite notes, calculate Notion formulas, or replace native Bases. Edit records in a native `.base` view. Use the inspector to follow connections between records.
 
 Place `nebula-record-layouts.json` alongside the record folder or in an ancestor folder inside the vault. The inspector walks from the record's parent toward the vault root and uses the nearest valid profile whose key exactly equals that record's `nf_source_collection`. Collection IDs may be UUIDs or other strings; no `collection://` prefix is added or removed. Refresh reloads the configuration and metadata. Invalid local configuration is reported instead of silently falling through to a parent.
 
@@ -81,7 +81,7 @@ Unknown configuration fields are rejected. Configuration does not accept executa
 
 - Both the target collection and the resolved local file path must match. Similar titles, body mentions, and records from another database do not establish membership.
 - An explicit backlink is authoritative. A stale forward link cannot override a backlink pointing elsewhere or an explicitly empty backlink. Unavailable backlinks can use the forward fallback.
-- Unresolved forward wiki links and external HTTP(S) references are counted separately from local rows. A subset is not presented as the complete ledger. Missing records are never created implicitly.
+- Unresolved forward wiki links and external HTTP(S) references are counted separately from local rows. The inspector distinguishes visible records from the full collection. Missing records are never created implicitly.
 - Metrics marked in `nf_unavailable_fields`, missing configured metrics, and unresolved formula-result references display `未取得` (unavailable). A real zero remains zero. A source null remains empty, not zero. `nf_snapshot_fields` values are marked as source snapshots and are not recalculated.
 - Explicit ISO timestamps with a timezone display in the browser's local time, retaining the original ISO string in a tooltip. Date-only values and timezone-free text are unchanged.
 - Number formatting preserves source precision: unsupported precision falls back to the original value instead of rounding it silently. There is no currency conversion, inferred balance, project profit, or reimbursement-debt calculation.
@@ -92,7 +92,7 @@ The inspector keeps all original properties, outgoing links, backlinks, missing 
 
 在笔记里右键点击属性名，选择「属性是否可见」。「始终显示」让字段常驻，「折叠时隐藏」让字段随「其他属性」展开，「始终隐藏」则可从「管理隐藏属性」恢复。导入的同一数据库共用上方 JSON 示例中的 `propertyVisibility` 设置。独立笔记把设置写在页首的 `nf_record_layout.propertyVisibility` 中。
 
-记录布局为只读详情面板增加「顶部指标＋关联表格标签页」。主账本与编辑仍使用原生 `.base`；此功能不修改 Markdown 正文或属性，不执行 Notion 公式，也不将样本合计当作全库结果。
+记录布局为只读详情面板增加「顶部指标＋关联表格标签页」。在原生 `.base` 中编辑记录。详情面板不修改 Markdown 正文或属性，不执行 Notion 公式，也不将样本合计当作全库结果。
 
 在记录所在目录或其父目录放置 `nebula-record-layouts.json`。插件向仓库根目录查找，采用最近且与 `nf_source_collection` **完全一致**的配置。数据库标识可以是 UUID 或其他字符串，不自动增删 `collection://`。点击「刷新」重新读取配置和元数据；附近配置有误时会提示，不会悄悄改用上级配置。
 

@@ -1,5 +1,20 @@
 # iPhone 测试与发布 / iPhone testing and release
 
+## 提醒页与 AI 草稿 / Reminders and AI drafts — 2026-12-13 (1.10.0)
+
+在 iPhone 16 Pro Max 深色模式下通过镜像测试。展开两条待办时，首屏能完整显示测试表的前四条标题。点击「待处理」收起后，六条记录都在底栏上方。数据库和当前视图同名时只显示一次名称。已检查数据库管理菜单、侧栏最近更新排序及附件菜单。
+
+底栏随草稿增高至三行，切换到完整对话再返回后文字保留。「新建任务」和「记录灵感」只填入草稿。已清空测试文字，没有发送请求或写入笔记。最后补充了输入框失焦时的导航处理，自动测试覆盖轻点、重复点击事件、滑动和取消。全量 952 项测试通过。镜像使用硬件键盘，中文软键盘和浅色模式本轮未测。
+
+On an iPhone 16 Pro Max in dark mode, collapsing the two pending tasks brought all six sample rows above the dock. Mirroring confirmed the database menu, recent sorting, attachment menu and draft retention across the three-line dock and chat. Test drafts were cleared without sending or saving. All 952 automated tests passed, including navigation when focus changes. This run used a hardware keyboard and did not cover the Chinese software keyboard or light mode.
+
+### 下次真机复测 / Next device check
+
+- [ ] 在 iPhone 上用中文软键盘输入三行草稿。保持键盘打开，轻点一次气泡中心，确认对话框打开且草稿完整。继续输入后轻点一次关闭按钮中心，确认底栏保留草稿、键盘收起，且没有发送。最后清空测试草稿。
+- [ ] 切换浅色模式，检查待办折叠、表格末行和 AI 按钮的可读性，完成后恢复原主题。
+
+The final tap handling change still needs an on-device check. With the Chinese software keyboard open, switch between the dock and chat with one tap each way. Check draft retention, keyboard dismissal and light-mode readability. Clear the test draft without sending it and restore the original theme.
+
 ## 直接新建页面 / Direct new-page creation — 2026-11-14 (unreleased)
 
 用户将新建交互调整为直接打开空白页面，因此旧命名弹窗的点击验收已被取代。新版已同步同一个手机测试库：唯一「未命名」文件、主区打开、成功后收栏、不强制弹键盘；名称之后在页面顶部修改。57 项侧栏／搜索回归及构建通过，Mac 实点创建和原生标题改名通过。

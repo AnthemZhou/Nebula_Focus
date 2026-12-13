@@ -10,6 +10,9 @@
     {
       "type": "table",
       "showSummaries": true,
+      "nebulaSummary": "money",
+      "incomeValue": "收入",
+      "expenseValue": "支出",
       "scopeNote": "虚构演示数据。计算快照不随本地修改自动重算。",
       "name": "收支流水",
       "filters": {

@@ -18,6 +18,7 @@ function fixture(initial, options={}) {
     constructor(){this.children=new Set();this.cleanup=[];this.unloaded=false;}
     addChild(child){this.children.add(child);return child;}
     removeChild(child){this.children.delete(child);child.unload();return child;}
+    register(cleanup){this.cleanup.push(cleanup);}
     registerEvent(ref){this.cleanup.push(()=>ref.off());}
     registerInterval(id){this.cleanup.push(()=>clock.clearInterval(id));}
     unload(){if(this.unloaded)return;this.unloaded=true;for(const clean of this.cleanup)clean();for(const child of this.children)child.unload();this.onunload?.();}
@@ -38,10 +39,10 @@ function fixture(initial, options={}) {
     workspace:{rootSplit,iterateRootLeaves:fn=>{for(const leaf of leaves)if(fn(leaf))break;},createLeafInParent(parent,index){const leaf=addLeaf('empty',undefined,parent);parent.children.splice(parent.children.indexOf(leaf),1);parent.children.splice(index,0,leaf);return leaf;},
       getLeaf:()=>addLeaf('empty'),getMostRecentLeaf:()=>active,revealLeaf:async leaf=>{revealed.push(leaf);},setActiveLeaf(leaf,options){active=leaf;activated.push({leaf,options});},onLayoutReady:fn=>ready.push(fn),leftSplit:{collapse(){}}}};
   const plugin={app,registerView:(type,factory)=>factories.set(type,factory),addCommand:command=>commands.push(command)};
-  const api={Component,ItemView,WorkspaceTabs,TFile,FuzzySuggestModal,Platform:{isMobileApp:!!options.mobile},Plugin:class{},Notice:class{constructor(message){notices.push(message);}},setIcon:(el,icon)=>{el.dataset.icon=icon;},
+  const api={Component,ItemView,WorkspaceTabs,TFile,FuzzySuggestModal,Platform:{isMobileApp:!!options.mobile,isPhone:!!options.phone},Plugin:class{},Notice:class{constructor(message){notices.push(message);}},setIcon:(el,icon)=>{el.dataset.icon=icon;},
     MarkdownRenderer:{async render(...args){renders.push(args);return renderHook?.(...args);}}};
   const module={exports:{}};
-  new Function('require','module','exports','window','console',code)(name=>{assert.equal(name,'obsidian');return api;},module,module.exports,clock,{error(){}});
+  new Function('require','module','exports','window','console','MutationObserver',code)(name=>{assert.equal(name,'obsidian');return api;},module,module.exports,clock,{error(){}},win.MutationObserver);
   const controller=new module.exports.RemindersController(plugin,initial,async prefs=>{if(failSave)throw Error('Save unavailable');saves.push(copy(prefs));},
     {async openFileFromElement(file,source,event){navigation.push({file,source,event});return {getViewState:()=>({state:{file:file.path}}),setEphemeralState:state=>{navigation.at(-1).ephemeral=state;}};}},options.enabled!==false,!!options.cold);
   function addLeaf(type='markdown',path='Existing.md',parent=mainTabs) {
@@ -323,5 +324,29 @@ test('a replacement file with the same path, size and timestamp gets fresh remin
     f.emit('metadata','resolved');await f.flush();
     assert.deepEqual(f.reads,['Task.md','Task.md']);assert.match(view.contentEl.textContent,/New/);
     assert.doesNotMatch(view.contentEl.textContent,/Old/);
+  }finally{await f.close();}
+});
+
+test('phone reminder summary folds without saving and keeps distinct view titles visible', async () => {
+  const f=fixture({databases:['Ideas.base']},{mobile:true,phone:true});
+  try {
+    f.put('Ideas.base','views: []');
+    f.put('Task.md','- [ ] Test',taskCache());
+    f.renderHook((_app,_md,embed)=>{
+      embed.innerHTML='<div class="bases-header"><div class="bases-toolbar-views-menu"><button class="text-icon-button"><span class="text-button-label">Ideas</span></button></div></div>';
+    });
+    f.controller.onload();const view=await f.mount();await f.flush();
+    const content=view.contentEl, toggle=content.querySelector('.nf-reminders-toggle');
+    assert.equal(content.querySelector('.nf-reminders-total').textContent,'1');
+    toggle.click();assert.equal(toggle.getAttribute('aria-expanded'),'false');
+    assert.ok(content.querySelector('.nf-reminders-list').hidden);
+    view.renderReminders(); toggle.click();assert.equal(content.querySelector('.nf-reminders-list').hidden,false);
+    const heading=content.querySelector('.nf-reminder-database-header');
+    assert.equal(heading.hidden,true);
+    const label=content.querySelector('.text-button-label');
+    label.textContent='Board';await f.settle();assert.equal(heading.hidden,false);
+    label.textContent='Ideas';await f.settle();assert.equal(heading.hidden,true);
+    await view.onClose();label.textContent='After close';await f.settle();assert.equal(heading.hidden,true);
+    assert.deepEqual(f.saves,[]);assert.deepEqual(f.fileWrites,[]);
   }finally{await f.close();}
 });

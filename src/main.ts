@@ -42,7 +42,8 @@ import {applyColumnWrap, tableProfile, tableTags, tableTitleProfiles} from './ta
 import {isTableRelationProperty, isTableTagProperty} from './semantic-property';
 import {NativeTableDetails} from './native-table-details';
 import {tableContentOptions} from './table-options';
-import {NativeFinanceSummary} from './native-finance-summary';
+import {NativeTableSummary} from './native-table-summary';
+import {tableStatisticsOptions} from './table-statistics';
 import {openRecordInspector} from './record-links';
 import {APPEARANCE_HOTKEY, ShortcutGuide, shortcutHints} from './shortcut-guide';
 import type {PageTreeSettings} from './page-tree';
@@ -115,7 +116,7 @@ export default class NebulaFocus extends Plugin {
     const file = this.app.vault.getFileByPath(path);
     return file ? this.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
   });
-  private financeSummary = new NativeFinanceSummary(file => this.app.metadataCache.getCache(file.path)?.frontmatter);
+  private tableSummary = new NativeTableSummary(file => this.app.metadataCache.getCache(file.path)?.frontmatter);
   private autoBases?: AutoBaseSetup;
   private ribbon?: RibbonController;
   private reminders?: RemindersController;
@@ -437,7 +438,7 @@ export default class NebulaFocus extends Plugin {
         const enabled = () => this.active && !this.disposed;
         const wrappedOptions = function(this: unknown, ...args: unknown[]) {
           const options = originalOptions.apply(this, args);
-          return enabled() ? tableContentOptions(options, args[0]) : options;
+          return enabled() ? tableStatisticsOptions(tableContentOptions(options, args[0]), args[0]) : options;
         };
         registration.options = wrappedOptions;
         this.factoryRestores.push(() => {if (registration.options === wrappedOptions) registration.options = originalOptions;});
@@ -762,7 +763,7 @@ export default class NebulaFocus extends Plugin {
     this.ideaTags.attach(view);
     this.tableDetails.refresh(view, root);
     this.nativeFormulas.refresh(view, root);
-    this.financeSummary.refresh(view, root);
+    this.tableSummary.refresh(view, root);
     this.decorateTables(root);
     this.decorateIdeaAttachments(root);
     this.decorateTableImages(root);
@@ -985,7 +986,7 @@ export default class NebulaFocus extends Plugin {
     this.tableRender.clear();
     this.ideaHeaders?.clear();
     this.tableDetails.clear(); this.nativeFormulas.clear();
-    this.financeSummary.clear();
+    this.tableSummary.clear();
     for (const doc of this.appearanceDocuments()) {
       for (const root of doc.querySelectorAll<HTMLElement>('[data-bui-enhanced-table]')) {
         delete root.dataset.buiEnhancedTable;

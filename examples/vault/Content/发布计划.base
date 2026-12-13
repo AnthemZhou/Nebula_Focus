@@ -1,0 +1,43 @@
+filters:
+  and:
+    - file.inFolder("Content/Posts")
+    - file.ext == "md"
+formulas:
+  选题: 'file.asLink(if(note["选题"], note["选题"], file.name))'
+nebulaRecords:
+  folder: Content/Posts
+  defaults:
+    进度: 构思中
+  fields:
+    选题: {type: text}
+    进度: {type: select, options: [构思中, 制作中, 已发布]}
+    渠道: {type: select, options: [专栏, 视频]}
+    发布日期: {type: date}
+    浏览量: {type: number}
+views:
+  - type: table
+    name: 选题排期
+    order: [formula.选题, note.进度, note.渠道, note.发布日期, note.浏览量]
+    columnSize:
+      formula.选题: 260
+    nebulaTable:
+      titleColumn: formula.选题
+      titleProperty: 选题
+      tags: {进度: single, 渠道: single}
+      wrap: true
+      attachments: []
+    nebulaSummary: count
+    nebulaSummaryGroupBy: note.进度
+  - type: table
+    name: 渠道表现
+    filters:
+      and:
+        - 'note["进度"] == "已发布"'
+    order: [formula.选题, note.渠道, note.发布日期, note.浏览量]
+    nebulaChart:
+      type: column
+      aggregate: sum
+      x: note.渠道
+      y: note.浏览量
+      digits: 0
+      caption: 按渠道汇总已发布内容的浏览量

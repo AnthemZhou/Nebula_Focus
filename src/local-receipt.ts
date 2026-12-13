@@ -87,7 +87,7 @@ export function checkLocalReceipt(spec: ReceiptSpec,row: Row,ctx: Context): stri
     for(const target of linked){
       const value=target.properties[check.field];
       if(check.options&&!check.options.includes(value))throw Error('关联来源的核对状态已变化');
-      if(check.numeric && (typeof value!=='number'||!Number.isFinite(value)||value<0))throw Error('关联来源的核算金额缺失或无效');
+      if(check.numeric && (typeof value!=='number'||!Number.isFinite(value)||value<0))throw Error('关联来源的计算数值缺失或无效');
       if(check.sameLink){
         const expected=ctx.linked(row,check.sameLink),actual=ctx.linked(target,check.field);
         if(expected.length!==1||actual.length!==1||expected[0]!==actual[0])throw Error('来源关联与凭证登记的对象不符');

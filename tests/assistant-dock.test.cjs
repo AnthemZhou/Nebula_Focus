@@ -96,3 +96,35 @@ test('independent composer follows native drawer motion even while the navbar is
     assert.equal(surface.isConnected, false); assert.equal(f.host.classList.contains('bui-ai-docked'), false);
   } finally {f.close();}
 });
+
+test('phone chat opens on a completed tap even when keyboard dismissal eats click',()=>{
+  const f=fixture();try {
+    const chat=f.doc.querySelector('[aria-label="查看 AI 对话"]');
+    const pointer=(type,x=12)=>chat.dispatchEvent(new f.win.MouseEvent(type,{clientX:x,clientY:10,bubbles:true}));
+    const click=()=>chat.dispatchEvent(new f.win.MouseEvent('click',{bubbles:true,detail:1}));
+    f.input.focus();f.input.value='草稿';
+    pointer('pointerdown');pointer('pointerup');
+    assert.equal(f.controller.state.draft,'草稿');
+    assert.notEqual(f.doc.activeElement,f.input);
+    assert.deepEqual(f.actions,['open']);
+    click();
+    pointer('pointerdown');pointer('pointermove',42);pointer('pointerup');click();
+    pointer('pointerdown');pointer('pointercancel');pointer('pointerup');click();
+    assert.deepEqual(f.actions,['open'],'no duplicate navigation on synthesized click, drag or cancellation');
+    chat.click();
+    assert.deepEqual(f.actions,['open','open'],'keyboard activation remains available');
+  }finally{f.close();}
+});
+
+test('phone draft grows, shrinks and keeps its selection in older webviews',()=>{
+  const f=fixture();try {
+    Object.defineProperty(f.input,'scrollHeight',{get:()=>f.input.value.includes('\n')?68:44});
+    f.input.focus();f.input.value='行一\n行二';f.input.setSelectionRange(2,2);
+    f.input.dispatchEvent(new f.win.Event('input'));
+    assert.equal(f.input.style.getPropertyValue('--bui-draft-height'),'68px');
+    assert.equal(f.input.selectionStart,2);assert.equal(f.doc.activeElement,f.input);
+    f.controller.setDraft('single');assert.equal(f.input.style.getPropertyValue('--bui-draft-height'),'44px');
+    f.controller.setDraft('');assert.equal(f.input.style.getPropertyValue('--bui-draft-height'),'');
+    assert.equal(f.actions.length,0);
+  }finally{f.close();}
+});

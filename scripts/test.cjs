@@ -9,7 +9,7 @@ const files = readdirSync(resolve(root, 'tests')).filter(name => name.endsWith('
 const areas = {
   recording: /^(assistant-|record-api|record-cli)/,
   appearance: /^(reading|font-appearance|semantic-tags|shortcut-guide|auto-rows|table-render-sync|overflow-fades|desktop-header)\./,
-  tables: /^(idea-|auto-rows|semantic-tags|native-table-details|table-profile|table-options|table-render-sync|tag-drag-motion)/,
+  tables: /^(idea-|auto-rows|semantic-tags|native-finance-summary|native-table-details|table-profile|table-options|table-render-sync|tag-drag-motion)/,
   history: /^(creation-|property-history|idea-title-editor|idea-tag-editor|mobile-actions)/,
   mobile: /^(mobile-|idea-title-editor|idea-header|idea-tag-|auto-rows|tag-drag-motion|reading|home-view|font-appearance|archive-controller|right-workspace)/,
   finance: /^(finance-|native-finance-summary|notion-rule-|record-|home-summary)/,

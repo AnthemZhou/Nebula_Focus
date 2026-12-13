@@ -7,10 +7,10 @@ class NumberValue extends Value {}
 class StringValue extends Value {}
 class NullValue extends Value {constructor() {super(null);}}
 const wrap = value => value === null || value === undefined ? new NullValue() : typeof value === 'number' ? new NumberValue(value) : typeof value === 'string' ? new StringValue(value) : value;
-const compiled = buildSync({entryPoints: ['src/native-finance-summary.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian']}).outputFiles[0].text;
+const compiled = buildSync({entryPoints: ['src/native-table-summary.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian']}).outputFiles[0].text;
 const mod = {exports: {}};
 new Function('require', 'module', 'exports', compiled)(name => {assert.equal(name, 'obsidian'); return {NumberValue, StringValue, NullValue};}, mod, mod.exports);
-const {NativeFinanceSummary} = mod.exports;
+const {NativeTableSummary} = mod.exports;
 
 function fixture() {
   const dom = new JSDOM('<main><div id="root"></div></main>');
@@ -21,7 +21,7 @@ function fixture() {
   dom.window.createFragment = () => dom.window.document.createDocumentFragment();
   const root = dom.window.document.getElementById('root');
   const metadata = {};
-  const summary = new NativeFinanceSummary(file => metadata[file.path]);
+  const summary = new NativeTableSummary(file => metadata[file.path]);
   const settings = {showSummaries: true, nebulaTable: {titleProperty: '摘要', titleColumn: 'formula.标题', tags: {}, wrap: true, attachments: []}};
   const view = {type: 'table', config: {name: '流水', get: key => settings[key]}, queryData: {data: []}};
   const entry = (path, amount, direction = '收入', currency = 'CNY', fields = {}) => {
@@ -184,4 +184,58 @@ test('column chart uses the filtered query, a signed scale, and exact group sums
   f.refresh(entries);
   assert.equal(f.root.previousElementSibling, null);
   assert.ok(f.root.isConnected);
+});
+
+test('plain table statistics use the current filter, keep zero and signed values, and never infer a currency layout', () => {
+  const f = fixture();
+  delete f.settings.nebulaTable;
+  delete f.settings.showSummaries;
+  const row = (id, team, hours) => f.entry(id, 100, '收入', 'CNY', {'note.Team':team,'formula.Time':hours});
+  const entries = [row('a','Design',3.5),row('b','Design',0),row('c','Docs',-2.5),row('d','Docs','9')];
+  f.refresh(entries); assert.equal(f.text(),'');
+  Object.assign(f.settings,{nebulaSummary:'sum',nebulaSummaryProperty:'formula.Time',nebulaSummaryGroupBy:'Team'});
+  f.view.rows = [{entry:entries[0]}];
+  const values = () => Array.from(f.root.previousElementSibling.querySelectorAll('dd'), el=>el.textContent);
+  for(const [operation, expected] of [['sum',['3.5','−2.5']],['min',['0','−2.5']],['max',['3.5','−2.5']],
+      ['average',['1.75','−2.5']],['count',['2','2']]]){
+    f.settings.nebulaSummary=operation; f.refresh(entries);
+    assert.deepEqual(values(),expected);
+    assert.doesNotMatch(f.text(),/币种|金额|收入|支出/);
+    if(operation!=='count')assert.match(f.text(),/1 条未计入/);
+  }
+  f.settings.nebulaSummary='sum';f.refresh(entries.slice(0,1));
+  assert.deepEqual(values(),['3.5']);
+  const label=f.root.previousElementSibling.querySelector('dt');
+  f.refresh(entries.slice(0,1));assert.equal(f.root.previousElementSibling.querySelector('dt'),label);
+  f.settings.nebulaSummaryProperty='';f.refresh(entries);assert.equal(values().length,0);
+  assert.match(f.text(),/请选择有效/);
+  f.settings.nebulaSummary='off';f.refresh(entries);assert.equal(f.text(),'');
+});
+
+test('currency layouts remain exact across overrides, and incomplete queries drop stale statistics',()=>{
+  const f=fixture(),a=f.entry('a',1.2),b=f.entry('b',0.8,'支出');
+  f.refresh([a,b]);assert.match(f.text(),/净额0.40/);
+  f.settings.nebulaSummary='count';f.refresh([a,b]);assert.match(f.text(),/记录数2/);
+  f.refresh([a,a]);assert.equal(f.text(),'');
+  f.settings.nebulaSummary='off';f.refresh([a,b]);assert.equal(f.text(),'');
+  f.settings.nebulaSummary='money';f.refresh([a,b]);assert.match(f.text(),/净额0.40/);
+  f.view._loaded=false;f.refresh([a]);assert.equal(f.text(),'');
+});
+
+test('custom mapped columns and direction values need no built-in property names',()=>{
+  const f=fixture();delete f.settings.showSummaries;delete f.settings.nebulaTable;
+  Object.assign(f.settings,{nebulaSummary:'money',amountProperty:'Value',directionProperty:'Flow',currencyProperty:'ISO',incomeValue:'In',expenseValue:'Out'});
+  f.refresh([f.entry('a',77,'收入','CNY',{'note.Value':52,'note.Flow':'Out','note.ISO':'USD'})]);
+  assert.match(f.text(),/USD收入0.00支出52.00净额−52.00/);assert.doesNotMatch(f.text(),/CNY/);
+  delete f.settings.amountProperty;f.refresh([f.entry('a',77)]);assert.equal(f.text(),'');
+});
+
+test('column charts accept formula fields and a view-specific decimal precision',()=>{
+  const f=fixture();
+  const chart={type:'column', x:'formula.Channel', y:'formula.Duration', aggregate:'sum', digits:3};
+  f.settings.nebulaChart=chart;
+  const rows=[f.entry('one',9,'收入','CNY',{'formula.Channel':'Audio','formula.Duration':1.125})];
+  f.refresh(rows);assert.match(f.text(),/DurationAudio1.125/);
+  chart.digits=0;f.refresh(rows);assert.match(f.text(),/有效数值/);
+  chart.digits=10;f.refresh(rows);assert.equal(f.text(),'');
 });

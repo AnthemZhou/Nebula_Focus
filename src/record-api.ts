@@ -173,7 +173,7 @@ export class RecordService {
         updateRequiresRevision: true, nullRemovesProperty: true,
         liveComputed: '含 Notion 核算规则的数据库可在 read/query 指定 computed:true 或公式/汇总字段名数组，以当前笔记作只读核算；检查 computed.errors。',
         people: '使用已授权人员的 ID 数组，见字段 people，回读 result.people 核对身份。',
-        attachments: '使用已存在的库内附件链接，例如 [[Attachments/发票.png]]'}};
+        attachments: '使用已存在的库内附件链接，例如 [[Attachments/参考图.png]]'}};
   }
   private title(record: RecordData, db: Database): string {
     const value = db.schema.titleProperty ? record.properties[db.schema.titleProperty] : undefined;

@@ -1,4 +1,10 @@
-# 财务表格 / Finance tables
+# 可选示例 · 收支管理 / Optional cash flow template
+
+[返回模板目录](../examples/README.md) · [通用视图统计](view-statistics.md)
+
+根据自己的库修改下方字段和方向取值。每种币种独立汇总。方向、币种、数值或精度不符合配置的记录会列出原因。已有 `showSummaries: true` 的增强表格可继续使用原配置。
+
+Map each field and direction value to your own database. Each currency has a separate total. Expand exclusions to review missing or invalid inputs. Existing enhanced views with `showSummaries: true` retain their settings.
 
 财务工作台使用原生 Bases **表格**布局。Nebula Focus 增强记录标题导航、彩色标签和内容行高；筛选、排序、分组、视图管理及数据类型继续由 Bases 提供。无需切换到单独的「财务关联」布局。
 
@@ -33,6 +39,12 @@ properties:
 views:
   - type: table
     name: 收支流水
+    nebulaSummary: money
+    amountProperty: note.金额
+    currencyProperty: note.币种
+    directionProperty: note.方向
+    incomeValue: 收入
+    expenseValue: 支出
     showSummaries: true
     order:
       - formula.Nebula标题_流水摘要
@@ -75,11 +87,11 @@ Summary options belong to the view: enable `showSummaries: true`; `amountPropert
 
 ## 旧布局迁移 / Legacy migration
 
-打开旧数据库或展示其嵌入视图时，插件检查该文件。需要一次处理整个库时，在命令面板运行「转换旧版财务视图」。
+打开旧数据库或展示其嵌入视图时，插件检查该文件。需要一次处理整个库时，在命令面板运行「转换旧版表格视图」。
 
 旧 `.base` 中的 `type: nebula-finance` 转为 `type: table`，原标题列转为可显示记录链接的公式列。原有筛选、排序、分组、列顺序、其他自建视图和未知配置都保留；旧 `columnWidths` 补入原生 `columnSize`，已有原生列宽优先。再次运行转换不会重复添加公式或视图。
 
-Opening or embedding a Base checks it for migration. The **转换旧版财务视图** command checks the entire vault on demand.
+Opening or embedding a Base checks it for migration. The **转换旧版表格视图** command checks the entire vault on demand.
 
 Legacy `type: nebula-finance` views convert to `type: table`, with a linked formula for the title column. Filters, sorting, grouping, column order, user-created views and unknown configuration remain intact. Legacy `columnWidths` fill missing native `columnSize` entries without replacing existing native widths. Repeated conversion does not duplicate formulas or views.
 

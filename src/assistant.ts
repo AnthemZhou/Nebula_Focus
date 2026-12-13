@@ -1,7 +1,7 @@
-import {Component, Modal, Notice, Plugin, Setting, requestUrl, setIcon, type TextComponent, type ToggleComponent} from 'obsidian';
+import {Component, Modal, Notice, Platform, Plugin, Setting, requestUrl, setIcon, type TextComponent, type ToggleComponent} from 'obsidian';
 import {AssistantEngine, assistantConfig, assistantPreset, chatEndpoint, type AssistantConfig, type ChatEvent, type ChatImage, type Transport} from './assistant-engine';
 import {RecordService} from './record-api';
-import {MobileAssistantDock} from './assistant-dock';
+import {MobileAssistantDock, sizePhoneDraft, supportPhoneNavigation} from './assistant-dock';
 
 type Attachment = {file: File; preview: string; image?: ChatImage};
 type Bubble = {kind: 'user' | 'assistant' | 'error' | 'record'; text: string; path?: string};
@@ -233,6 +233,10 @@ class AssistantModal extends Modal {
   constructor(private controller: RecordingAssistant) {super(controller.app);}
   onOpen() {
     this.modalEl.classList.add('bui-ai-modal'); this.setTitle('AI 记录');
+    if (Platform.isPhone) {
+      const close = this.modalEl.querySelector<HTMLElement>('.modal-close-button');
+      if (close) supportPhoneNavigation(close, () => this.close());
+    }
     const toolbar = this.contentEl.createDiv({cls: 'bui-ai-toolbar'});
     this.clearButton = this.button(toolbar, '新对话', 'message-square-plus', () => this.controller.clear());
     this.button(toolbar, 'AI 设置', 'settings', () => this.controller.openSettings());
@@ -240,8 +244,11 @@ class AssistantModal extends Modal {
     this.status = this.contentEl.createDiv({cls: 'bui-ai-status', attr: {role: 'status', 'aria-live': 'polite'}});
     this.attachmentList = this.contentEl.createDiv({cls: 'bui-ai-attachments'});
     const compose = this.contentEl.createDiv({cls: 'bui-ai-compose'});
-    this.input = compose.createEl('textarea', {attr: {rows: '3', placeholder: '记录一笔报销，或附上截图…', 'aria-label': '消息'}});
-    this.input.addEventListener('input', () => this.controller.setDraft(this.input!.value));
+    this.input = compose.createEl('textarea', {attr: {rows: Platform.isPhone ? '1' : '3', placeholder: '想记录或更新什么？', 'aria-label': '消息'}});
+    this.input.addEventListener('input', () => {
+      this.controller.setDraft(this.input!.value);
+      this.updateComposer();
+    });
     this.input.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {event.preventDefault(); void this.controller.send();}});
     this.input.addEventListener('paste', event => {const files = Array.from(event.clipboardData?.files ?? []); if (files.length) {event.preventDefault(); this.controller.addFiles(files);}});
     const actions = compose.createDiv({cls: 'bui-ai-actions'}), picker = actions.createEl('input', {attr: {type: 'file', accept: 'image/*', multiple: ''}});
@@ -254,6 +261,15 @@ class AssistantModal extends Modal {
   private button(parent: HTMLElement, label: string, icon: string, run: () => void) {
     const button = parent.createEl('button', {attr: {'aria-label': label}}); setIcon(button.createSpan(), icon); button.createSpan({text: label}); button.addEventListener('click', run); return button;
   }
+  private updateComposer() {
+    if (!this.input || !Platform.isPhone) return;
+    const {busy, attachments} = this.controller.state;
+    const hasText = !!this.input.value.trim();
+    this.sendButton.disabled = !busy && !hasText && !attachments.length;
+    this.clearButton.disabled = busy || (!hasText && !attachments.length && !this.controller.state.bubbles.length);
+    this.messages.classList.toggle('has-draft', !!this.input.value || busy);
+    sizePhoneDraft(this.input);
+  }
   render() {if (!this.input) return; this.input.value = this.controller.state.draft; this.renderMessages(); this.renderAttachments(); this.renderStatus();}
   renderMessages() {
     if (!this.messages) return;
@@ -264,7 +280,27 @@ class AssistantModal extends Modal {
     if (!this.renderedCount || !bubbles.length) this.messages.empty();
     if (!bubbles.length) {
       this.renderedCount = 0;
-      this.messages.createEl('p', {cls: 'bui-ai-welcome', text: '把截图和想记录的内容发在这里。\n例如：这笔打车费记到待报销，关联到 示例项目 A。'});
+      if (Platform.isPhone) {
+        const intro = this.messages.createDiv({cls: 'bui-ai-intro'});
+        intro.createEl('h2', {text: '想从哪里开始？'});
+        const prompts = intro.createDiv({cls: 'bui-ai-prompts'});
+        for (const [label, icon, draft] of [
+          ['新建任务', 'list-plus', '帮我新建一条任务，内容是'],
+          ['记录灵感', 'lightbulb', '帮我记下这个想法：'],
+          ['更新进度', 'list-checks', '帮我更新这项任务的进度：'],
+        ]) {
+          this.button(prompts, label, icon, () => {
+            if (!this.input || this.input.value || this.controller.state.busy) return;
+            this.input.value = draft;
+            this.controller.setDraft(draft);
+            this.updateComposer();
+            this.input.focus();
+          });
+        }
+        intro.createEl('p', {cls: 'bui-ai-hint', text: '首次使用请先配置 AI。对话仅在本次运行中保留，已写入的笔记和附件会保存到库里。'});
+        return;
+      }
+      this.messages.createEl('p', {cls: 'bui-ai-welcome', text: '用一句话新建或更新记录，也可以附上截图。\n试试「把这张图存进灵感库，标题用海报配色」。'});
       this.messages.createEl('p', {cls: 'bui-ai-hint', text: '首次使用请填写 AI 设置。聊天暂存于本次插件运行期间，已写入的页面和附件会保留。'});
       return;
     }
@@ -286,13 +322,20 @@ class AssistantModal extends Modal {
       chip.createEl('img', {attr: {src: item.preview, alt: item.file.name}});
       const remove = this.button(chip, `移除 ${item.file.name}`, 'x', () => this.controller.removeAttachment(item)); remove.disabled = this.controller.state.busy;
     }
+    this.updateComposer();
   }
   renderStatus() {
     if (!this.status) return;
     const {busy, status} = this.controller.state;
     this.status.textContent = status || (!this.controller.config.imageInput ? '当前配置仅接收文字，可在 AI 设置中启用图片输入。' : '');
     this.input!.disabled = busy; this.attachButton.disabled = busy || !this.controller.config.imageInput; this.clearButton.disabled = busy;
-    this.sendButton.textContent = busy ? '停止' : '发送'; this.sendButton.setAttribute('aria-label', busy ? '停止' : '发送');
+    const label = busy ? '停止' : '发送';
+    if (this.sendButton.getAttribute('aria-label') !== label) {
+      this.sendButton.setAttribute('aria-label', label);
+      setIcon(this.sendButton.firstElementChild as HTMLElement, busy ? 'square' : 'arrow-up');
+      this.sendButton.lastElementChild!.textContent = label;
+    }
+    this.updateComposer();
   }
   onClose() {this.controller.closed(); this.contentEl.empty(); this.input = undefined;}
 }

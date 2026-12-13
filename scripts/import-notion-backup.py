@@ -450,8 +450,8 @@ class Importer:
                                           "records": self.records}))
         lines = ["# Notion 关联数据备份", "", f"采集时间：{self.bundle['snapshotAt']}", "",
                  "这是本次明确采集的记录快照，并不声明覆盖整个 Notion 工作区。",
-                 "金额保留原始数值，关联记录使用本地链接。原文与属性原始结果保留在 `_source`，AI 可通过 `index.json` 的稳定 ID 查找记录。",
-                 "公式和汇总只保留采集到的结果；`nf_snapshot_fields` 标记快照字段，`nf_unavailable_fields` 标记未取得结果的字段。不会在本地猜算分配、税费或其他财务规则。",
+                 "数字字段保留原始数值，关联记录使用本地链接。原文与属性原始结果保留在 `_source`，AI 可通过 `index.json` 的稳定 ID 查找记录。",
+                 "公式和汇总只保留采集到的结果；`nf_snapshot_fields` 标记快照字段，`nf_unavailable_fields` 标记未取得结果的字段。未提供计算规则时，保留原始结果。",
                  "", "## 数据表", ""]
         for source in self.sources.values():
             lines.append(f"- [[{self.folder}/Bases/{source['id']}.base|{source['name']}]]（{len(source['rows'])} 条）")

@@ -114,7 +114,18 @@ with zipfile.ZipFile(dist / names[2], 'w', zipfile.ZIP_DEFLATED) as archive:
         relative = PurePosixPath(path)
         if relative.is_relative_to('examples/vault'):
             write_source(archive, path, str(relative.relative_to('examples/vault')))
-# Only this version's three archives are checksummed; old local dist files are
-# neither included inside an archive nor selected as release assets here.
+# Optional starter kits retain their vault-relative paths. Never discover
+# templates in a user's vault or add them to the runtime ZIP.
+kits = {'projects': ('Projects',), 'content': ('Content',), 'ideas': ('Ideas', 'Bases'), 'finance': ('Finance',)}
+for slug, folders in kits.items():
+    paths = [path for path in sorted(indexed) if path.startswith(tuple(f'examples/vault/{folder}/' for folder in folders))]
+    if not paths:
+        continue
+    name = f'{plugin_id}-{version}-template-{slug}.zip'
+    with zipfile.ZipFile(dist / name, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for path in paths:
+            write_source(archive, path, str(PurePosixPath(path).relative_to('examples/vault')))
+    names.append(name)
+# Only checksum files generated in this run, never historical dist contents.
 (dist / 'SHA256SUMS.txt').write_text(''.join(f'{hashlib.sha256((dist / name).read_bytes()).hexdigest()}  {name}\n' for name in names))
 print(f'Packaged {plugin_id} {version} from the staged Git snapshot')

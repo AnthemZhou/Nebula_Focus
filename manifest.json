@@ -1,9 +1,9 @@
 {
   "id": "nebula-focus",
   "name": "Nebula Focus",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "minAppVersion": "1.14.5",
-  "description": "Codex-like workspace for Markdown and Bases, with a focused page sidebar, compact tables and inline editing.",
+  "description": "Organize Markdown notes, build custom Bases views and capture records with optional AI assistance.",
   "author": "Shengyu Zhou",
   "authorUrl": "https://github.com/AnthemZhou",
   "isDesktopOnly": false
