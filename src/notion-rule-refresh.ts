@@ -23,9 +23,12 @@ function readDocument(text: string) {
 }
 type Edit = {start: number; end: number; text: string};
 
-// Change only the YAML spans owned by calculated properties. All other bytes,
-// including the original body, comments, quotes and line endings, are retained.
+// Patch only the named YAML spans, retaining the original body, comments,
+// quotes and line endings elsewhere. Verify the parsed result before writing.
 export function patchCalculated(text: string, updates: Map<string, RuleValue>): string {
+  return patchProperties(text,updates);
+}
+export function patchProperties(text:string,updates:ReadonlyMap<string,unknown>):string {
   const match = frontmatter.exec(text);
   if (!match) throw Error('记录缺少有效的 YAML 属性区');
   const [,opening,yaml] = match, doc = readDocument(yaml);

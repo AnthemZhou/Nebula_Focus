@@ -5,7 +5,72 @@ const m = {exports:{}};
 const code = buildSync({entryPoints:['src/notion-rule-model.ts'],bundle:true,platform:'node',format:'cjs',write:false}).outputFiles[0].text;
 new Function('module','exports',code)(m,m.exports);
 const {NotionRuleModel} = m.exports;
+test('drafts reuse only the snapshot link index, never previous calculations or moved links',()=>{
+ const a={key:'a',source:'book',properties:{}},b={key:'b',source:'book',properties:{}};
+ const entries=Array.from({length:400},(_,i)=>({key:'n'+i,source:'entries',properties:{Book:['a'],Amount:1,Status:'paid'}}));
+ let resolves=0;
+ const resolve=key=>{resolves++;return key;};
+ const snapshot=new NotionRuleModel(sources,[a,b,...entries],resolve);
+ assert.equal(snapshot.get(a,'Total'),400);
+ for(let k=1;k<6;k++) {
+  const changed={...sources,entries:{properties:{...sources.entries.properties,Net:formula('prop("Amount") * '+k)}}};
+  const draft=snapshot.forDraft(changed);
+  assert.equal(draft.get(a,'Total'),400*k);
+  assert.equal(draft.get(b,'Total'),0);
+ }
+ assert.equal(resolves,400);
+ assert.equal(snapshot.get(a,'Total'),400);
+ const moved={...entries[0],properties:{...entries[0].properties,Book:['b']}};
+ const fresh=new NotionRuleModel(sources,[a,b,moved,...entries.slice(1)],resolve);
+ assert.equal(fresh.forDraft(sources).get(b,'Total'),1);
+ assert.equal(fresh.get(a,'Total'),399);
+ assert.equal(resolves,800);
+});
 const formula = expression => ({type:'formula',formula:{expression}});
+test('page identities stay attached to selected and reordered members, never path-shaped text',()=>{
+ const fields={Items:{type:'relation',relation:{data_source_id:'item'}},Title:{type:'title'},
+  Page:formula('id()'),All:formula('prop("Items").reverse().map(current.id())'),
+  Second:formula('id(prop("Items").find(index == 1))'),
+  Missing:formula('prop("Items").at(8).id()'),
+  ViaLet:formula('let(row,prop("Items").first(),row.prop("Title") + row.id())'),
+  Joined:formula('concat(prop("Items"),["One"]).map(id(current))'),
+  Forged:formula('prop("Title").id()'),Decorated:formula('format(prop("Items").first()).id()')};
+ const schema={page:{properties:fields},item:{properties:{Title:{type:'title'}}}};
+ const page={key:'Top.md',source:'page',properties:{Items:['One','Two'],Title:'Two'}};
+ const items=['One','Two'].map(key=>({key,source:'item',properties:{Title:key,nf_source_id:'id-'+key}}));
+ const model=new NotionRuleModel(schema,[page,...items],key=>key);
+ assert.equal(model.get(page,'Page'),'Top.md');
+ assert.deepEqual(model.get(page,'All'),['id-Two','id-One']);
+ assert.equal(model.get(page,'Second'),'id-Two');
+ assert.equal(model.get(page,'Missing'),null);
+ assert.equal(model.get(page,'ViaLet'),'Oneid-One');
+ for(const key of ['Joined','Forged','Decorated']) assert.throws(()=>model.get(page,key),/关联记录/);
+});
+test('person formulas preserve duplicate names by position, read matching local details only and never guess an address',()=>{
+ const fields={Team:{type:'people'},By:{type:'created_by'},Note:{type:'text'},
+  Author:formula('prop("By").name()'),Email:formula('email(prop("By"))'),
+  Names:formula('prop("Team").map(name(current)).join(", ")'),First:formula('prop("Team").at(0).name()'),
+  Owner:formula('prop("Team").sort(current.email()).first().email()'),
+  Nested:formula('let(x,prop("Team").reverse().slice(1).first(),x.email())'),
+  Mails:formula('prop("Team").unique().filter(current.name()=="A").map(email(current))'),
+  Spoof:formula('prop("Note").email()')};
+ const people=['z','a'].map(id=>({name:'A',id,email:id+'@example.test'}));
+ const row={key:'test',source:'page',properties:{Team:['A','A','A'],By:'A',Note:'A',
+  nf_people:{Team:[...people,people[1]],By:[people[0]],Note:people}}};
+ function get(key,r=row){return new NotionRuleModel({page:{properties:fields}},[r],key=>key).get(r,key);}
+ assert.equal(get('Author'),'A');
+ assert.equal(get('Email'),'z@example.test');
+ assert.equal(get('Names'),'A, A, A');
+ assert.equal(get('First'),'A');
+ assert.equal(get('Owner'),'a@example.test');
+ assert.equal(get('Nested'),'a@example.test');
+ assert.deepEqual(get('Mails'),['z@example.test','a@example.test']);
+ assert.throws(()=>get('Spoof'),/成员/);
+ const changed={...row,properties:{...row.properties,Team:['B'],By:'B'}};
+ assert.throws(()=>get('Owner',changed),/本地邮箱/);
+ assert.throws(()=>get('Email',changed),/本地邮箱/);
+ assert.equal(get('First',changed),'B');
+});
 const sources = {
   book:{properties:{Entries:{type:'relation',relation:{data_source_id:'entries',dual_property:{synced_property_name:'Book'}}},
     Total:{type:'rollup',rollup:{function:'sum',relation_property_name:'Entries',rollup_property_name:'Net'}}}},

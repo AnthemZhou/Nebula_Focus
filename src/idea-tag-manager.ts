@@ -1,3 +1,4 @@
+import {isImeKey} from './ime-key';
 import {setIcon} from 'obsidian';
 import {ideaTone} from './idea-table';
 import {IdeaTagOptions} from './idea-tag-order';
@@ -90,7 +91,7 @@ export class IdeaTagManager {
       doc.defaultView!.setTimeout(() => {panel.imeEnded = false;}, 0);
     });
     popup.addEventListener('keydown', event => {
-      if (event.isComposing || panel.composing || event.keyCode === 229) return;
+      if (isImeKey(event) || panel.composing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
         if (panel.drag) this.endDrag(panel, false); else this.close(true);

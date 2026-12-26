@@ -48,6 +48,24 @@ test('picker ranks visible titles, aliases and multi-word context matches withou
   assert.ok(catalog.find('missing').remaining.every(n => n.kind==='page'));
 });
 
+test('folder results require explicit text and an available destination, and never enter the body scan',()=>{
+  const {nodes,home,db,draft}=example();
+  const catalog=new SidebarCatalog(nodes,n=>n===draft?['Ａ版 简报-'+key,key]:[]);
+  const folder=catalog.index.get('Home/Empty');
+  const includeFolder=node=>node===folder;
+  const scope={kind:'branch',id:home.id};
+  assert.deepEqual(catalog.find('空文件',{includeFolder,scope}).matches,[folder]);
+  assert.equal(catalog.find('',{includeFolder,scope}).matches.includes(folder),false);
+  assert.deepEqual(catalog.find('空文件',{includeFolder,scope:{...scope,id:db.id}}).matches,[]);
+  assert.deepEqual(catalog.find('空文件',{includeFolder,scope:{kind:'databases'}}).matches,[]);
+  assert.deepEqual(catalog.find('空文件',{includeFolder:()=>false}).matches,[]);
+  assert.equal(catalog.find('其他',{includeFolder}).remaining.includes(folder),false);
+  assert.deepEqual(catalog.find('工作台/a版',{includeFolder}).matches,[draft]);
+  assert.equal(catalog.matchingAlias(draft,'A版'),'Ａ版 简报');
+  assert.equal(catalog.matchingAlias(draft,'会议'),undefined);
+  assert.equal(catalog.matchingAlias(draft,key),undefined);
+});
+
 test('catalog uses actual ancestry and scopes even when a database lives in another directory', () => {
   const {nodes,db,ref,table,home,draft} = example();
   const catalog = new SidebarCatalog(nodes);

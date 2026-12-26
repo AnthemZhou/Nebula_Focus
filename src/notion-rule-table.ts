@@ -1,8 +1,10 @@
 import {BasesView, debounce, type Plugin, type QueryController} from 'obsidian';
-import {displayRuleValue, renderRuleValue} from './notion-text-style';
+import {displayRuleValue, ruleTrigger} from './notion-text-style';
+import {formattedResult} from './notion-number';
 import {findRules, loadRuleWorkspace, RULES_FILE} from './notion-rule-workspace';
 import {applyColumnWrap, tableProfile} from './table-profile';
 import {FormulaEditor, RollupEditor} from './notion-formula-editor';
+import {relatedRuleSources, RuleTimer} from './notion-rule-clock';
 
 const TYPE = 'nebula-rule-table';
 
@@ -11,6 +13,7 @@ const TYPE = 'nebula-rule-table';
 class RuleTable extends BasesView {
   type = TYPE;
   private generation = 0;
+  private timer = new RuleTimer();
   private scope?: string;
   constructor(controller: QueryController, private host: HTMLElement) {
     super(controller);
@@ -30,9 +33,10 @@ class RuleTable extends BasesView {
     this.registerEvent(this.app.vault.on('delete', changed));
     this.registerEvent(this.app.vault.on('rename', (file, old) => {changed(file); changed({path:old});}));
   }
-  onunload() {this.generation++;}
+  onunload() {this.generation++;this.timer.reset();}
   onDataUpdated() {void this.render(++this.generation);}
   private async render(generation: number) {
+    this.timer.reset();
     try {
       const first = this.data.data[0];
       if (!first) {this.host.setText('没有符合条件的记录'); return;}
@@ -41,6 +45,12 @@ class RuleTable extends BasesView {
       this.scope = rules.path.slice(0, -rules.name.length);
       const {model, rows, sources} = await loadRuleWorkspace(this.app, rules);
       if (generation !== this.generation) return;
+      const displayed = new Set<string>();
+      for (const entry of this.data.data) {
+        const row=rows.get(entry.file.path);
+        if (row) displayed.add(row.source);
+      }
+      this.timer.include(this.host.ownerDocument?.defaultView,sources,relatedRuleSources(sources,displayed),()=>this.onDataUpdated());
       const table = this.host.createEl('table', {cls:'bui-live-rule-table'});
       const columns = this.data.properties, header = table.createTHead().insertRow();
       const profile = tableProfile(this);
@@ -84,11 +94,10 @@ class RuleTable extends BasesView {
               cell.setText('缺少本地记录或规则');
             } else if (spec?.type === 'formula' || spec?.type === 'rollup') {
               const [result] = model.fields(row, [key]);
-              const value = 'error' in result ? '未取得 · ' + result.error : displayRuleValue(result.value);
+              const formatted = 'value' in result ? formattedResult(result.value,spec) : null;
+              const value = 'error' in result ? '未取得 · ' + result.error : displayRuleValue(formatted);
               const label = spec.type === 'formula' ? '编辑公式' : '编辑汇总';
-              const button = cell.createEl('button', {cls: 'bui-formula-trigger', text: value || '（空）',
-                attr: {'aria-label': key + ' · ' + (value || '空值') + ' · ' + label}});
-              if ('value' in result) renderRuleValue(button, result.value, '（空）');
+              const {button}=ruleTrigger(cell,'error' in result?value:formatted,key+' · '+(value || '空值')+' · '+label);
               button.onclick = () => new (spec.type === 'formula' ? FormulaEditor : RollupEditor)(this.app, rules, row.key, key).open();
               cell.classList.toggle('is-numeric', 'value' in result && typeof result.value === 'number');
             } else cell.setText(entry.getValue(prop)?.toString() ?? '');

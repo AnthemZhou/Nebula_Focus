@@ -16,6 +16,8 @@ export interface PageNode {
   kind: 'page' | 'database' | 'canvas' | 'folder' | 'attachment';
   children: PageNode[];
   modifiedTime?: number;
+  /** Direct file timestamp for a folder note or a database with children. */
+  fileModifiedTime?: number;
 }
 
 export const pageSortLabels = {manual: '手动排序', name: '按名称排序', modified: '按最近更新排序'} as const;
@@ -33,6 +35,7 @@ export interface PageTreeSettings {
   order: Record<string, string[]>;
   sort: PageSort;
   sortBeforeRecent?: 'manual' | 'name';
+  activityByDate?: true;
   showAttachments: boolean;
   openOnStartup: boolean;
   hiddenPaths: string[];
@@ -59,10 +62,11 @@ function hiddenPagePath(path: string, settings: PageTreeSettings): boolean {
 
 export function readPageTreeSettings(value: unknown): PageTreeSettings {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<PageTreeSettings> : {};
-  const {sortBeforeRecent, collapsedSections, ...other} = raw;
+  const {sortBeforeRecent, collapsedSections, activityByDate, ...other} = raw;
   const collapsed = strings(collapsedSections).filter((id): id is PageSection => Object.hasOwn(sectionLabels,id));
   return {
     ...other,
+    ...(activityByDate === true ? {activityByDate} : {}),
     ...(collapsed.length ? {collapsedSections: collapsed} : {}),
     ...(raw.sort === 'modified' && (sortBeforeRecent === 'name' || sortBeforeRecent === 'manual') ? {sortBeforeRecent} : {}),
     expanded: strings(raw.expanded), favorites: strings(raw.favorites),
@@ -102,6 +106,10 @@ function latestUpdate(file: TreeEntry | undefined, children: PageNode[]): number
   return children.reduce((latest, child) => Math.max(latest, child.modifiedTime ?? 0), file?.stat?.mtime ?? 0);
 }
 
+export function compareRecent(a: PageNode,b: PageNode) {
+  return (b.modifiedTime ?? 0) - (a.modifiedTime ?? 0) || compare.compare(a.title, b.title) || a.id.localeCompare(b.id);
+}
+
 export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, labels?: TreeLabels): PageNode[] {
   function visit(folder: TreeEntry, excluded?: TreeEntry, project?: TreeEntry): PageNode[] {
     if (folder.children?.some(x => x.name === 'schema.json') && folder.children.some(x => x.name === 'manifest.json') && folder.children.some(x => x.name === 'index.json')) project = folder;
@@ -133,7 +141,8 @@ export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, label
       const descendants = visit(entry, page === inside ? inside : undefined, project);
       if (importedDb || base) {
         const title = importedDb ? databaseName(entry.name) : entry.name;
-        nodes.push({id:entry.path, parent:folder.path, title, folderPath:entry.path, filePath:base?.path, kind:'database', children:descendants, modifiedTime:latestUpdate(base, descendants)});
+        nodes.push({id:entry.path, parent:folder.path, title, folderPath:entry.path, filePath:base?.path, kind:'database',
+          fileModifiedTime:base?.stat?.mtime ?? 0, children:descendants, modifiedTime:latestUpdate(base, descendants)});
         continue;
       }
       // No empty configuration-only branches. Actual empty folders remain
@@ -141,7 +150,8 @@ export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, label
       if (!page && !descendants.length && entry.children.length) continue;
       const dbSection = project === folder && (entry === records || (!records && entry.name === 'Bases'));
       nodes.push({id: entry.path, parent: folder.path, title: dbSection ? 'Database' : page ? pageName(page) : entry.name, folderPath: entry.path,
-        filePath: page?.path, kind: page ? 'page' : 'folder', children: descendants, modifiedTime: latestUpdate(page, descendants)});
+        filePath: page?.path, kind: page ? 'page' : 'folder', fileModifiedTime:page?.stat?.mtime ?? 0,
+        children: descendants, modifiedTime: latestUpdate(page, descendants)});
     }
     // An empty imported database has a .base but no records directory yet.
     for (const base of bases ?? []) {
@@ -162,7 +172,7 @@ export function buildPageTree(root: TreeEntry, settings: PageTreeSettings, label
         filePath: entry.path, kind, children: [], modifiedTime: entry.stat?.mtime ?? 0});
     }
     if (settings.sort === 'modified') {
-      return nodes.sort((a, b) => (b.modifiedTime ?? 0) - (a.modifiedTime ?? 0) || compare.compare(a.title, b.title) || a.id.localeCompare(b.id));
+      return nodes.sort(compareRecent);
     }
     const saved = settings.sort === 'manual' ? settings.order[folder.path] ?? [] : [];
     const ranks = new Map(saved.map((id, index) => [id, index]));

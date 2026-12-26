@@ -1058,6 +1058,7 @@ test('large direct searches render in batches, keep all titles searchable and re
     const tree = f.sidebar.tree.bind(f.sidebar);
     let builds = 0;
     f.sidebar.tree = hidden => {if (hidden) builds++; return tree(hidden);};
+    f.sidebar.onload(); // Include the tree's create/rename/delete subscriptions.
     await f.view.onOpen();
     f.click(f.doc.querySelector('.bui-pages-search-button'));
     const modal = f.modals.at(-1), input = modal.contentEl.querySelector('input');
@@ -1066,7 +1067,8 @@ test('large direct searches render in batches, keep all titles searchable and re
     assert.equal(modal.contentEl.querySelector('h3').textContent, '页面 · 154');
     const size = results().length;
     assert.ok(size > 0 && size < 154);
-    const more = modal.contentEl.querySelector('.bui-sidebar-search-section button:last-child');
+    const more = modal.contentEl.querySelector('.bui-sidebar-search-section button.bui-sidebar-search-more');
+    assert.equal(more.textContent,'显示更多');
     more.focus(); f.click(more);
     assert.equal(f.doc.activeElement, results()[size]);
     search('Item 149');
@@ -1372,6 +1374,7 @@ test('activity next to search toggles recent updates and restores the previous o
       assert.equal(f.modals.length, 0);
       f.click(button); await f.settle();
       assert.equal(f.sidebar.settings.sort, 'name');
+      assert.equal(scroll.scrollTop,200,'turning off activity restores the exact reading position');
       assert.equal(f.doc.querySelector('.bui-page-row time'), null);
       await f.settingTabs[0].setControlValue('sort', 'modified');
       assert.equal(button.getAttribute('aria-pressed'), 'true');
@@ -1426,4 +1429,27 @@ test('activity updates the list before slow storage completes and keeps the late
     assert.equal(button.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(pages(), ['Alpha.md', 'Zebra.md']);
   } finally {f.close();}
+});
+
+test('database view action resolves a collection to its actual base without opening or modifying a note',async()=>{
+ const id='00000000-0000-4000-a000-000000000042',collection='Team/Records/'+id;
+ const f=fixture({expanded:['Team','Team/Records']},true,{});
+ try {
+  const File=f.find('Alpha.md').constructor,Folder=f.find('Home').constructor;
+  const base='Team/Bases/'+id+'.base',seen=[];
+  f.root.children.push(new File('List.base'),new Folder('Team',[
+   ...['schema.json','manifest.json','index.json','Team.md'].map(name=>new File('Team/'+name)),
+   new Folder('Team/Records',[new Folder(collection,[new File(collection+'/Row.md')])]),
+   new Folder('Team/Bases',[new File(base)])
+  ]));
+  f.sidebar.addDatabaseView=async path=>{seen.push(path);};
+  await f.view.onOpen();
+  for (const row of ['Alpha.md','List.base',collection]) {
+   f.row(row).dispatchEvent(new f.win.MouseEvent('contextmenu',{bubbles:true}));
+   const action=f.menus.at(-1).items.find(item=>item.title==='添加数据库视图');
+   if (row==='Alpha.md') assert.equal(action,undefined);
+   else {assert.ok(action);action.click();}
+  }
+  assert.deepEqual(seen,['List.base',base]);assert.deepEqual(f.writes,[]);
+ } finally {f.close();}
 });

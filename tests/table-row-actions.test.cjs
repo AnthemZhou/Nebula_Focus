@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {buildSync} = require('esbuild');
 const {JSDOM} = require('jsdom');
 const code = buildSync({entryPoints:['src/table-row-actions.ts'],bundle:true,write:false,platform:'node',format:'cjs',external:['obsidian']}).outputFiles[0].text;
-function fixture(t) {
+function fixture(t,extra={}) {
   const dom = new JSDOM('<body><div class="bases-td"><div class="bases-table-cell">Title</div></div></body>');
   t.after(()=>dom.window.close());
   const doc=dom.window.document, cell=doc.querySelector('.bases-td'), menus=[], removed=[], notices=[];
@@ -11,10 +11,10 @@ function fixture(t) {
   dom.window.HTMLElement.prototype.createSpan=function(){return this.createEl('span');};
   let editable=true;
   const file={path:'A.md',extension:'md'}, view={type:'table',config:{name:'Any table'},rows:[{entry:{file},cells:[{el:cell,prop:'file.name',renderer:{el:cell.firstElementChild}}]}]};
-  class Menu {constructor(){this.items=[];menus.push(this);}addItem(fn){const item={setTitle(v){this.title=v;return this;},setIcon(){return this;},setWarning(){return this;},onClick(fn){this.click=fn;return this;}};fn(item);this.items.push(item);}showAtPosition(){}}
+  class Menu {constructor(){this.items=[];menus.push(this);}addSeparator(){}addItem(fn){const item={setTitle(v){this.title=v;return this;},setIcon(){return this;},setWarning(){return this;},onClick(fn){this.click=fn;return this;}};fn(item);this.items.push(item);}showAtPosition(){}}
   const mod={exports:{}};
   new Function('module','exports','require',code)(mod,mod.exports,()=>({Menu,Notice:class{constructor(m){notices.push(m);}},setIcon(){}}));
-  const actions=new mod.exports.TableRowActions({canRemove:()=>editable,remove:async(v,f)=>removed.push(f)});
+  const actions=new mod.exports.TableRowActions({...extra,canRemove:()=>editable,remove:async(v,f)=>removed.push(f)});
   t.after(()=>actions.clear());
   const click=el=>el.dispatchEvent(new dom.window.MouseEvent('click',{bubbles:true,cancelable:true}));
   return {dom,doc,cell,file,view,actions,menus,removed,notices,click,lock:()=>editable=false};
@@ -117,4 +117,16 @@ test('trusted-input microtask checkpoints preserve only the actively dispatching
   phase=0;
   assert.equal(f.actions.addToFileMenu(menu,f.file),false);
   assert.equal(menu.items.length,1);
+});
+
+test('preview and open precede trash, and cannot affect another row after view recycling',async t=>{
+ const calls=[];
+ const f=fixture(t,{preview:(v,file)=>calls.push(file.path),openTab:async file=>calls.push('tab:'+file.path)});
+ f.actions.refresh(f.view);f.click(f.cell.querySelector('button'));
+ const items=f.menus[0].items;
+ assert.deepEqual(items.map(i=>i.title),['预览记录','在新标签页中打开','将页面移到回收站']);
+ items[0].click();items[1].click();
+ f.view.rows[0].entry.file={path:'B.md',extension:'md'};
+ items.forEach(i=>i.click());
+ assert.deepEqual(calls,['A.md','tab:A.md']);assert.deepEqual(f.removed,[]);
 });

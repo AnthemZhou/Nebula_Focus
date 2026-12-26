@@ -31,6 +31,8 @@ export function localDatabase(path:string,id:string) {
       {...cards('board','看板',{group:'状态',groupSort:'manual',hideEmpty:false,cover:'none'}),groupBy:{property:'note.状态',direction:'ASC'}},
       cards('gallery','画廊',{cover:'page_content_first',size:'medium',fit:'cover'}),
       cards('list','列表'),cards('feed','动态',{defaultDate:'日期'}),
+      cards('calendar','日历',{defaultDate:'日期',zoom:'month'}),
+      cards('timeline','时间线',{defaultDate:'日期',zoom:'month'}),
     ],
   };
   const source={name,folder:path,properties:{名称:{type:'title'},状态:{type:'select'},日期:{type:'date'}}};

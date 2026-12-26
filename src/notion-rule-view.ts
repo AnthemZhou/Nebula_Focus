@@ -1,12 +1,15 @@
+import {formattedResult} from './notion-number';
 import {type App, MarkdownRenderChild, Modal, Notice, Plugin, TFile, debounce} from 'obsidian';
-import {renderRuleValue} from './notion-text-style';
+import {ruleTrigger} from './notion-text-style';
 
 import {findRules, loadRuleWorkspace, RULES_FILE} from './notion-rule-workspace';
 import {refreshRuleProperties} from './notion-rule-refresh';
 import {FormulaEditor, RollupEditor} from './notion-formula-editor';
+import {relatedRuleSources, RuleTimer} from './notion-rule-clock';
 
 class RuleView extends MarkdownRenderChild {
   private revision = 0;
+  private timer = new RuleTimer();
   constructor(private app: App, el: HTMLElement, private path: string, private id: string, private fields: string[] = []) {super(el);}
   onload() {
     const rules = findRules(this.app, this.path);
@@ -21,8 +24,9 @@ class RuleView extends MarkdownRenderChild {
     this.registerEvent(this.app.vault.on('modify', file => {if (file.path === rules.path) refresh();}));
     void this.render(rules);
   }
-  onunload() {this.revision++;}
+  onunload() {this.revision++;this.timer.reset();}
   private async render(rules: TFile) {
+    this.timer.reset();
     const revision = ++this.revision;
     try {
       const {rows, model, sources} = await loadRuleWorkspace(this.app, rules);
@@ -33,6 +37,7 @@ class RuleView extends MarkdownRenderChild {
       const el = this.containerEl;
       el.empty();
       if (!fields.length) {el.setText('此数据源没有公式或汇总字段'); return;}
+      this.timer.include(el.ownerDocument?.defaultView,sources,relatedRuleSources(sources,[targets[0].source]),()=>{void this.render(rules);});
       const table = el.createEl('table'), headers = table.createEl('thead').createEl('tr');
       headers.createEl('th',{text:'字段'}); headers.createEl('th',{text:'本地核算'});
       const body = table.createEl('tbody');
@@ -40,14 +45,14 @@ class RuleView extends MarkdownRenderChild {
         const tr = body.createEl('tr');
         tr.createEl('td',{text:field.name});
         const cell = tr.createEl('td');
-        let output: HTMLElement = cell;
-        const type = sources[targets[0].source].properties[field.name]?.type;
-        if (type === 'formula' || type === 'rollup') {
-          const button = cell.createEl('button', {cls:'bui-formula-trigger', attr:{'aria-label':(type === 'formula' ? '编辑公式 · ' : '编辑汇总 · ') + field.name}});
-          button.onclick = () => new (type === 'formula' ? FormulaEditor : RollupEditor)(this.app, rules, targets[0].key, field.name).open();
-          output = button;
+        const spec = sources[targets[0].source].properties[field.name];
+        if (spec?.type!=='formula' && spec?.type!=='rollup') {
+          cell.setText('error' in field?'未取得 · '+field.error:'未取得');
+          continue;
         }
-        renderRuleValue(output, 'error' in field ? '未取得 · ' + field.error : field.value, '（空）');
+        const {button}=ruleTrigger(cell,'error' in field?'未取得 · '+field.error:formattedResult(field.value,spec),
+          (spec.type==='formula'?'编辑公式 · ':'编辑汇总 · ')+field.name);
+        button.onclick = () => new (spec.type === 'formula' ? FormulaEditor : RollupEditor)(this.app,rules,targets[0].key,field.name).open();
       }
     } catch (error) {
       if (this.revision === revision) this.containerEl.setText(error instanceof Error ? error.message : '无法读取本地核算结果');

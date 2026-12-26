@@ -1,3 +1,4 @@
+import {isImeKey} from './ime-key';
 import {Component, Modal, Notice, Platform, Plugin, Setting, setIcon, type TextComponent, type ToggleComponent} from 'obsidian';
 import {AssistantEngine, assistantConfig, assistantPreset, chatEndpoint, type AssistantConfig, type ChatEvent, type ChatImage, type Transport} from './assistant-engine';
 import {apiKey, assistantRequest, checkApiKey} from './assistant-api';
@@ -451,7 +452,7 @@ class AssistantModal extends Modal {
     this.input.addEventListener('compositionstart', () => {this.composing = true;});
     this.input.addEventListener('compositionend', () => {this.composing = false; updateDraft();});
     this.input.addEventListener('input', updateDraft);
-    this.input.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !this.composing) {event.preventDefault(); void this.controller.send();}});
+    this.input.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeKey(event) && !this.composing) {event.preventDefault(); void this.controller.send();}});
     this.input.addEventListener('paste', event => {const files = Array.from(event.clipboardData?.files ?? []); if (files.length) {event.preventDefault(); this.controller.addFiles(files);}});
     const actions = compose.createDiv({cls: 'bui-ai-actions'}), picker = actions.createEl('input', {attr: {type: 'file', accept: 'image/*', multiple: ''}});
     picker.hidden = true;

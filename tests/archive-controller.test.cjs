@@ -9,6 +9,8 @@ const controllerScript = new vm.Script(buildSync({entryPoints:['src/archive-cont
 // Run the real startup wiring, stubbing unrelated feature modules rather than
 // compiling/initializing every visual subsystem for this platform boundary.
 const startupScript = new vm.Script(transformSync(readFileSync('src/main.ts','utf8'),{loader:'ts',format:'cjs'}).code);
+const buildCheckScript = new vm.Script(buildSync({entryPoints:['src/build-info.ts'],bundle:true,write:false,
+  platform:'browser',format:'cjs',external:['obsidian']}).outputFiles[0].text);
 
 function fixture({desktop=true,local=true,mobile=!desktop}={}) {
   const dom=new JSDOM('<!doctype html><body></body>',{pretendToBeVisual:true}),win=dom.window,doc=win.document;
@@ -133,17 +135,23 @@ test('real plugin startup registers external archives only for desktop filesyste
     const f=fixture({desktop,local,mobile});try{
       class Noop {}
       const noopModules=new Proxy({}, {get:()=>Noop});
+      const buildCheck={exports:{}};
+      buildCheckScript.runInNewContext({module:buildCheck,exports:buildCheck.exports,
+        require(name){assert.equal(name,'obsidian');return f.api;}});
       const module={exports:{}};
       startupScript.runInNewContext({module,exports:module.exports,console,document:f.doc,window:f.win,
         MutationObserver:class{observe(){}disconnect(){}},ResizeObserver:class{observe(){}disconnect(){}},
         require(name){
           if(name==='obsidian')return f.api;
           if(name==='./archive-controller')return f.mod.exports;
+          if(name==='./build-info')return buildCheck.exports;
           if(name==='./notion-export')return {registerNotionExport(){}};
           if(name==='./notion-rule-table')return {registerRuleTable(){}};
           if(name==='./note-text-color')return {registerTextColor(){}};
           if(name==='./notion-rule-view')return {registerNotionRules(){}};
           if(name==='./notion-field-manager')return {registerFieldManager(){}};
+          if(name==='./notion-add-view')return {registerAddView(){return async()=>{};}};
+          if(name==='./notion-quick-entry')return {registerQuickEntry(){return async()=>true;}};
           if(name==='./property-visibility')return {PropertyVisibility:class {installMenu(){return ()=>{};}}};
           if(name==='./notion-live')return {LocalCalculations:class {register(){}}};
           if(name==='./notion-page')return {registerNotionPages(){}};
@@ -177,6 +185,7 @@ test('real plugin startup registers external archives only for desktop filesyste
       } else {
         await plugin.onload();
       }
+      assert.equal(typeof plugin.pageSidebar.addDatabaseView,'function');
       if (!desktop && mobile && !local) {
         const gone=new module.exports.default();gone.app=f.plugin.app;
         let finish;
@@ -188,6 +197,7 @@ test('real plugin startup registers external archives only for desktop filesyste
         assert.equal(gone.settingsAvailable,false);
       }
       assert.ok(f.commands.some(command=>command.id==='open-note-database'),'startup must complete past unrelated commands');
+      assert.equal(f.commands.filter(command=>command.id==='check-local-version').length,1,'register the device check once on every platform');
       assert.equal(f.commands.some(command=>command.id==='open-external-archives'),expected);
       assert.equal(!!plugin.pageSidebar.archives,expected);assert.deepEqual(f.nodeLoads,[]);
       assert.equal(plugin.pageSidebar.indexedSettings.ribbon,true,'ribbon must exist before the settings tab is indexed');

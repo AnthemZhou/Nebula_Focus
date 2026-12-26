@@ -2,13 +2,14 @@ import {Platform, Plugin, PluginSettingTab, SettingDefinitionItem, type SettingD
 import type {PageSidebar} from './page-sidebar';
 import {readFontChoice, type FontPreferences} from './font-appearance';
 import {isPageSort, pageSortLabels, readHiddenPagePaths} from './page-tree';
+import {checkBuild,runningVersion} from './build-info';
 
 /** Sidebar preferences belong to the same plugin and settings queue as Bases. */
 export class NebulaFocusSettings extends PluginSettingTab {
   // Disclosure is local to this settings tab, never another saved preference.
   private showMore = false;
-  constructor(plugin: Plugin, private sidebar: PageSidebar, private font?: FontPreferences) {
-    super(plugin.app, plugin);
+  constructor(private owner: Plugin, private sidebar: PageSidebar, private font?: FontPreferences) {
+    super(owner.app, owner);
     this.icon = 'panels-top-left';
   }
 
@@ -67,7 +68,7 @@ export class NebulaFocusSettings extends PluginSettingTab {
       {name: '启动时打开提醒事项', desc: '汇总库内未完成任务与截止日期，并显示你添加的数据库。关闭后恢复上次页面。',
         control: {type: 'toggle', key: 'remindersStartup'}},
     ]}] : [];
-    const more: SettingDefinitionItem = {name: '更多设置', desc: Platform.isMobileApp ? '侧栏排序、附件与隐藏页面。' : '页面侧栏、工具按钮与归档。',
+    const more: SettingDefinitionItem = {name: '更多设置', desc: (Platform.isMobileApp ? '侧栏排序、附件与隐藏页面。' : '页面侧栏、工具按钮与归档。')+'当前运行 '+runningVersion+'。',
       render: setting => {setting.addButton(button => {
         button.setButtonText(this.showMore ? '收起' : '展开');
         button.buttonEl.setAttribute('aria-expanded', String(this.showMore));
@@ -89,7 +90,7 @@ export class NebulaFocusSettings extends PluginSettingTab {
         render: setting => {setting.addButton(button => button.setButtonText('打开侧栏').setCta()
           .onClick(() => this.sidebar.open()));}},
       ...startupSidebar,
-      {name: '排序方式', desc: '点击侧栏放大镜旁的时钟，按最近更新时间排序。再点一次恢复原来的顺序。手动排序支持拖动和 Alt + ↑ / ↓。',
+      {name: '排序方式', desc: '点放大镜旁的时钟按最近更新排序，再点一次恢复。'+(Platform.isMobileApp?'点行末的「…」可上下移动或指定位置。':'手动排序支持拖动、右键指定位置和 Alt + ↑ / ↓。'),
         control: {type: 'dropdown', key: 'sort', options: pageSortLabels}},
       {name: '显示附件', desc: '在页面树中显示图片、PDF 等附件及其文件夹。',
         control: {type: 'toggle', key: 'showAttachments'}},
@@ -111,7 +112,18 @@ export class NebulaFocusSettings extends PluginSettingTab {
       {name: '原生文件列表', desc: '用于跨文件夹移动、重命名和删除文件。',
         render: setting => {setting.addButton(button => button.setButtonText('打开文件列表')
           .onClick(() => this.sidebar.openNative()));}},
-    ]}, ...ribbonSettings, ...archiveSettings];
+    ]}, ...ribbonSettings, ...archiveSettings,
+    {name:'检查本机版本',visible:()=>this.showMore,desc:'对照运行程序、已加载的样式和本机安装清单。仅检查本机文件。',
+      render:setting=>{
+        const status=setting.descEl.createDiv({cls:'bui-build-status',attr:{role:'status'}});
+        setting.addButton(button=>button.setButtonText('检查版本').onClick(async()=>{
+          button.setDisabled(true);
+          status.textContent='正在检查…';
+          try {status.textContent=await checkBuild(this.owner,status.ownerDocument);}
+          finally {button.setDisabled(false);}
+        }));
+      }},
+    ];
   }
 
   getControlValue(key: string): unknown {

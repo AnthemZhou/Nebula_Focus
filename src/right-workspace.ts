@@ -98,7 +98,7 @@ export class RightWorkspaceController extends Component {
    * tab has focus. Mobile retains its native explicit new-tab gesture. Existing
    * pinned/restored leaves stay intact, but only the selected main header is
    * presented; optional companion tabs belong to the right-hand region. */
-  openFileInMain(file: TFile, anchor = this.current(), newTab = false): Promise<WorkspaceLeaf | undefined> {
+  openFileInMain(file: TFile, anchor = this.current(), newTab = false, layout?:string): Promise<WorkspaceLeaf | undefined> {
     const workspace = this.app.workspace, container = anchor?.getContainer() ?? workspace.rootSplit;
     const selection = {};
     if (!newTab) this.mainSelections.set(container, selection);
@@ -109,7 +109,13 @@ export class RightWorkspaceController extends Component {
       const scope = Platform.isMobileApp ? content : content.filter(leaf => leaf.parent === main);
       const createTab = Platform.isMobileApp && newTab;
       const existing = !createTab && scope.find(leaf => leaf.getViewState().state?.file === file.path);
+      const viewName=file.extension==='base'?layout:undefined;
       if (existing) {
+        const state=existing.getViewState();
+        if (viewName && state.type==='bases' && state.state?.viewName!==viewName) {
+          await existing.setViewState({...state,state:{...state.state,viewName},active:false});
+          if (superseded() || !this.isEnabled || !this.live(existing) || existing.getViewState().state?.file!==file.path) return undefined;
+        }
         if (Platform.isMobileApp || workspace.getActiveViewOfType?.(ItemView)?.leaf !== existing) await workspace.revealLeaf(existing);
         if (superseded() || !this.isEnabled || !this.live(existing) || existing.getViewState().state?.file !== file.path) return undefined;
         workspace.setActiveLeaf(existing, {focus: !Platform.isMobileApp});
@@ -124,7 +130,7 @@ export class RightWorkspaceController extends Component {
       else leaf = workspace.getLeaf('tab');
       this.busy.add(leaf);
       try {
-        await leaf.openFile(file, {active: false});
+        await leaf.openFile(file,viewName ? {active:false,state:{viewName}} : {active:false});
         if (!this.isEnabled || !this.live(leaf) || leaf.getViewState().state?.file !== file.path) return undefined;
         if (superseded()) return undefined;
         if (Platform.isMobileApp || workspace.getActiveViewOfType?.(ItemView)?.leaf !== leaf) await workspace.revealLeaf(leaf);

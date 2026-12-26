@@ -1,3 +1,4 @@
+import {isImeKey} from './ime-key';
 import {App, setIcon} from 'obsidian';
 import {positionAnchoredPopover, preferPopoverInputFocus, watchPopoverViewport} from './mobile-popover';
 
@@ -66,7 +67,7 @@ export class IdeaHeaders {
         if (activate(event.target, false)) {event.preventDefault(); event.stopPropagation();}
       };
       const keydown = (event: KeyboardEvent) => {
-        if (event.isComposing || event.defaultPrevented || !['Enter', ' '].includes(event.key) ||
+        if (isImeKey(event) || event.defaultPrevented || !['Enter', ' '].includes(event.key) ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (activate(event.target, true)) {event.preventDefault(); event.stopPropagation();}
       };
@@ -151,7 +152,7 @@ export class IdeaHeaders {
     });
     input.addEventListener('input', () => {input.removeAttribute('aria-invalid'); status.hidden = true;});
     popup.addEventListener('keydown', event => {
-      if (event.isComposing || edit.composing || event.keyCode === 229) return;
+      if (isImeKey(event) || edit.composing) return;
       if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); this.close(edit, true);}
       if (event.key === 'Enter' && event.target === input) {
         event.preventDefault(); event.stopPropagation(); if (!edit.imeEnded) void this.save(edit);

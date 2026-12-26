@@ -8,6 +8,20 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 页面侧栏是 Nebula Focus 的内置功能。在「设置 → Nebula Focus → 更多设置 → 页面侧栏」可打开侧栏、调整排序方式和附件显示；桌面另提供默认关闭的「启动时打开页面侧栏」。手机不显示此启动选项，启动时保持抽屉收起，需要时仍可打开页面树。也可在命令面板运行「Nebula Focus: 打开页面侧栏」，或点击左侧功能区的侧栏图标。侧栏作为独立的「页面」标签显示，原生文件列表仍可使用。
 
+### 常用操作（1.12.0）
+
+| 你想做什么 | 怎么操作 |
+| --- | --- |
+| 接着昨天的工作 | 点放大镜旁的时钟，再选「按日期」。展开昨天或近七天。这里按文件的实际修改时间分组，置顶不会让同一篇笔记重复出现。要保留层级，选「按目录」 |
+| 把注意力放在一个项目 | 右键文件夹，手机点行尾「…」，选「只看此目录」。用「返回上级目录」或「返回全部目录」退出。这里的选择不会移动文件 |
+| 找一篇同名笔记 | 输入路径片段和标题或别名。点结果旁的定位按钮或按 Alt + Enter 展开所在目录。点结果或按 Enter 打开笔记。对支持此操作的结果按 ⌘ / Ctrl + Enter 请求在新标签中打开 |
+| 查正文里的某句话 | 输入关键词，必要时点「查找正文」。查看命中行和上下文，再点结果。长列表可随时停止。只需在当前项目内找时，从目录菜单选「在此处搜索」 |
+| 把页面排到第七位 | 在手动排序下打开行菜单，选「指定位置…」。长列表里输入 `#7`，点目标位置。三个以上同级项可用，置顶区有独立顺序。调整后可点提示中的撤销 |
+| 一打开就看指定的看板 | 在 `.base` 的菜单选择「选择数据库视图」。点视图名直接打开，点星标记住本机侧栏默认视图，再点可取消。不会修改其他人的视图顺序 |
+| 不切页面就添加记录 | 在数据库行选「新建条目」，核对目的地后填写。若当前页就是数据库，也可运行命令「在当前数据库新建条目」。记录行可选择「打开所属数据库」回到上层 |
+
+手机点「…」会从下方弹出操作菜单。小屏幕上，部分工具会收到菜单里。更改显示顺序、隐藏入口和设置星标都不会重命名原笔记。要修改数据库配置，另选「添加数据库视图」，详见[本地视图](local-notion-views.md)。
+
 ### 浏览与整理
 
 - 点 **数据库** 浏览侧栏中可见的数据库。点旁边的定位图标可回到当前打开的页面，点 **全部收起** 折叠展开的分支。右边的 **…** 可切换排序、新建项目或打开原生文件列表。
@@ -20,7 +34,7 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 - 点击侧栏页面、置顶项或页面搜索结果，默认在主内容区打开；即使焦点位于右侧标签，也不替换右侧记录。桌面主区顶部只显示当前页面标题，不再排列多个标签；主区已有同一页面时复用，否则使用未固定的当前主标签。已有固定或恢复的原生标签保留在底层，不强制关闭；切回原生外观后恢复显示。桌面侧栏中键及原有「在新标签页打开」也遵循单一主页面规则，另提供明确的「在右侧新标签页打开」。点击箭头展开子页面，没有正文的文件夹点击名称时展开。手机普通点击复用当前或已有页面，固定标签仍保留，也可明确选择新标签打开。
 - 桌面与手机顶部右侧都使用放大镜打开独立搜索，包含「直接搜索」「标签」「书签」「文件列表」四种模式，不替换页面侧栏。查找包含收起的子页面，原页面树的展开与排序保持不变。桌面分类固定在面板底部，顶部无框输入，点击外部或按 Esc 关闭。iPhone 使用全屏搜索页：分类在顶部，结果区可滚动，底部胶囊输入框贴近软键盘，旁边为关闭按钮；查询非空时可用输入框内的清除按钮。关闭保留查询且不跳转页面。
 - 悬停行时点击图钉即可置顶或取消置顶；完整操作保留在右键菜单中。项目与页面共用独立的「置顶」区域，位于「项目」上方，有置顶内容时出现。原有收藏无需重新设置。置顶列表可独立排序：桌面拖动、Alt + ↑ / ↓，或在右键菜单中选择「上移 / 下移」；取消置顶只移除快捷入口。普通点击置顶行在主区打开，拖动结束不同时打开页面。
-- 桌面「新建页面」与「提醒事项」位于顶部；手机使用底部靠右的紫色新建胶囊，左侧为圆形设置按钮。每端仅保留一个新建入口，用于创建根页面；行内 ＋ 或菜单中的「新建子页面」创建子笔记。
+- 在根目录点「新建页面」得到空白笔记。桌面入口在上方，手机入口在底部。若只看某个目录，按钮会改成「新建子页面」。在可写数据库中，它会改成「新建条目」。动手前先看按钮上的动词。
 - 提醒事项入口可以改名：右键入口选择「重命名」，或点击提醒事项页面标题原位编辑；也可在插件设置中的「提醒事项 → 页面名称」输入后保存。名称只改变该功能页及入口的显示，不创建或重命名 Markdown 文件。
 - 默认使用手动排序。根级项目与独立页面分别在各自分组内排序，项目内部的文件夹和笔记仍共用同级顺序。桌面可直接拖动，也可使用 Alt + ↑ / ↓ 或行菜单的「上移 / 下移」。顺序、置顶、展开状态会在重载后保留。
 - 点击放大镜左侧的时钟切换「活动视图」。开启时按最近更新时间排序，列表右侧显示时间或日期。侧栏较窄时会为标题让出空间。再点一次恢复之前的排序。
@@ -34,7 +48,7 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 ### 统一查找面板
 
-选中的分类用胶囊背景标出。直接搜索用缩进和引导线表示父子页面，嵌套标签和书签分组也保留层级。
+当前分类有胶囊底色。直接搜索用所在目录区分同名结果，嵌套标签和书签分组保留层级。
 
 直接搜索的标题和正文结果、标签下的页面按每批 60 条显示。滚动到底部附近会继续加载，也可以用键盘选择「显示更多」。输入关键词会搜索所有可用页面，包括尚未滚动到的结果。
 
@@ -50,7 +64,7 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 ### 字体与长标题
 
-侧栏参考 Codex 的紧凑导航：默认桌面页面文字 14px、行高 1.4，随用户正文字号缩放，本轮在原有紧凑行高上增加 2px 垂直留白；桌面顶部库名比页面标签大 2px。普通页面与目录都省略装饰图标，目录保留展开箭头；子项按标题基线统一缩进。滚动条宽 6px，平时较淡，悬停时增强对比。长标题在右侧渐隐；桌面鼠标停留在标题上约 300 毫秒后，只有超出可见宽度的文字才缓慢横移，移开鼠标后恢复原位置。标题文字本身不再额外弹出提示框；屏幕阅读器仍可读取完整名称。只有悬停行内操作按钮时，在该行右侧、与行顶对齐的位置显示一张主题适配的提示卡，包含完整页面名及操作说明；可用空间不足时移到左侧。原生 `title` 提示及分组「项目／页面」的黑色提示不再重复出现。手机、触屏及系统启用「减少动态效果」时不启动横移动画，标题文字本身不会被改写。
+桌面端，行首图标区分页面、文件夹和数据库。长标题在右侧渐隐，悬停约 300 毫秒后横向滚动，移开鼠标后复位。手机自动换行。触屏与「减少动态效果」模式下不会自动滚动。只在悬停行内操作时显示包含完整标题的提示。
 
 切换到原生外观时，仓库切换返回原生底部位置，页面侧栏原位替换为真正的原生文件列表。手机底部设置复用原生按钮及其事件，切回原生或关闭自定义侧栏视图时移回原位置。重新启用优化外观后，恢复原有搜索、滚动位置、置顶和展开状态。
 
@@ -74,6 +88,20 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 The page sidebar is built into Nebula Focus. Settings → Nebula Focus → 更多设置 (More settings) → Page sidebar provides opening, sort mode and attachment controls. Desktop also offers opt-in automatic sidebar opening, disabled by default. Mobile omits that switch and keeps the drawer collapsed at startup; the page tree remains available on request. You can also run `Nebula Focus: 打开页面侧栏` (Open page sidebar) from the command palette, or use the sidebar ribbon icon. The Pages tab is independent of the native file explorer.
 
+### Common tasks in 1.12.0
+
+| Goal | Steps |
+| --- | --- |
+| Resume yesterday's work | Toggle the clock next to Search, then select **按日期**. Groups use the file's own modification time and omit duplicate pins. Choose **按目录** for the folder hierarchy. |
+| Focus on one project | Right-click a folder or tap **…** on mobile. Choose **只看此目录**. Return to its parent or the entire tree without moving any files. |
+| Distinguish matching titles | Search by name, alias and path. Use the locate control or Alt + Enter to reveal a result in the tree. Enter opens it. On supported results ⌘ / Ctrl + Enter requests a new tab. |
+| Find a passage | Enter a phrase and start body search if prompted. Review the line number and excerpt, then open a result. You can stop a long scan or start a scoped search from the folder menu. |
+| Place a page at number seven | In manual order, choose **指定位置…** in a list of at least three siblings. In long lists enter `#7` and choose the target position. Pins have their own order. Use the notice to undo the move. |
+| Open a specific board by default | Choose **选择数据库视图** on a `.base` file. Open a view by name or tap its star to remember it locally. Tap again to clear the preference. Other users keep their own view order. |
+| Add a record from the sidebar | Choose **新建条目** on a database row and check the destination. If the database is open, run **在当前数据库新建条目**. On an immediate child record, **打开所属数据库** returns to the database. |
+
+On mobile, **…** opens an action sheet. Narrow screens move some tools into this menu. Changing sidebar order, visibility or a view preference leaves note names intact. To edit the database configuration, choose **添加数据库视图**. See [local views](local-notion-views.md#english-quick-start).
+
 ### Browsing and organization
 
 - Select Databases to browse visible databases, use the target icon to locate the active note, or collapse expanded folders. The **…** menu contains sorting, creation and native file explorer actions.
@@ -86,7 +114,7 @@ The page sidebar is built into Nebula Focus. Settings → Nebula Focus → 更�
 - Sidebar pages, pins and page-search results open in the main content region, without replacing right-hand records even when a right-hand tab has focus. Desktop shows only the current page title at the top of the main region instead of a row of tabs. An existing main-region page is reused; otherwise the current unpinned main tab is used. Existing pinned and restored native tabs remain underneath rather than being forcibly closed, and return to view in native appearance. Desktop middle-click and the existing Open in new tab action also follow the single-main-page rule; an explicit Open in new right-hand tab action remains available. Arrows expand children; folder-only entries expand on title clicks. Mobile normal clicks reuse the current or an existing page while preserving pinned tabs; an explicit new-tab action is also available.
 - Desktop and mobile use a top-right magnifier for Direct Search, Tags, Bookmarks and Files modes, without replacing the page sidebar. Search includes collapsed descendants without changing tree expansion or ordering. Desktop keeps a borderless top input and bottom categories; outside click or Escape closes it. iPhone uses a full-screen search page with top categories, scrolling results and a bottom capsule input beside a close button, above the software keyboard. A clear button appears inside a nonempty input. Closing preserves the query without navigating away.
 - Use the row pin action to pin or unpin a page or project; full actions remain in its context menu. Pinned entries share a dedicated section above Projects, shown when it has entries. Existing favorites need no setup. Reorder pins independently with desktop dragging, Alt + ↑ / ↓, or Move up / Move down in the context menu. Unpinning only removes the shortcut. Clicking a pinned row opens its page in the main region; finishing a drag does not also open it.
-- Desktop groups New page and Reminders at the top. Mobile uses a purple New page capsule at the bottom right, with a circular Settings control on its left. Each platform has one root-page creation entry; the row's plus button or menu creates a child page.
+- Choose New page at the root to create a blank note. The control sits near the top on desktop and in the footer on phones. When focused on a folder, it creates a child page. In a writable database it offers New entry. Check the label before tapping.
 - Reminders can be renamed: right-click its entry and choose Rename, edit the heading directly on the Reminders page, or save a Page name in the Reminders settings group. This changes the feature page and sidebar label without creating or renaming a Markdown file.
 - Manual sorting is the default. Root projects and standalone pages reorder within their own groups; folders and notes inside a project still share one sibling order. On desktop, drag rows, use Alt + ↑ / ↓, or use the row menu to move items. Ordering, pins and expanded state survive reloads.
 - Use the clock beside Search to toggle Activity view. It sorts by last update and displays times or dates when space permits. Click again to return to the previous sort order.
@@ -100,7 +128,7 @@ Use ↑ / ↓ for focus, → to expand, ← to collapse or focus the parent, Ent
 
 ### Unified search panel
 
-Category selection uses a rounded capsule. Direct-search results retain page ancestry through indentation; nested tags and bookmark groups also show their hierarchy.
+A rounded highlight marks the selected category. Directory trails distinguish results with the same title. Tags and bookmarks retain their hierarchy.
 
 Direct Search shows title and body matches in separate groups. Each group and the pages under a tag load in batches of 60. Scroll near the bottom or choose Show more with the keyboard to load the next batch. Typing a query searches all eligible pages, including results you have yet to scroll to.
 
@@ -116,7 +144,7 @@ The separate search includes notes hidden only from the sidebar while excluding 
 
 ### Typography and long titles
 
-The sidebar takes cues from Codex's compact navigation: desktop page labels default to 14px with 1.4 leading, scaled with the user's body size. This revision adds 2px of vertical space to the compact rows; the desktop vault name is 2px larger than page labels. Pages and folders omit decorative icons; folders retain disclosure arrows and child titles use consistent indentation. The scrollbar is 6px wide, subdued normally and stronger on hover. Long titles fade at the right edge. On desktop, hovering over a title for about 300 milliseconds slowly scrolls only the overflowing text; leaving restores its position. Title text has no separate hover tooltip, while accessible names remain complete. Hovering a row action shows one theme-aware card with the complete page name and action description, positioned to the right at the row's top; it moves to the left if space is insufficient. Native title bubbles and inherited Projects/Pages group tooltips no longer duplicate this card. Mobile, touch input and the system's reduced-motion preference disable this animation. The title text is never rewritten.
+Document, folder and table icons identify entries. On desktop, long titles fade at the right edge and scroll after about 300 ms of hover. Moving the pointer away restores the original position. Phones wrap titles. Touch input and reduced motion disable automatic title scrolling. Row actions show a tooltip with the full title on hover.
 
 Native appearance returns the vault picker to its original bottom position and replaces the Pages sidebar with a real native file explorer in the same location. The mobile footer reuses the actual native Settings control and its handler; closing the custom sidebar view or switching to native appearance restores that element to its original location. Re-enabling enhanced appearance restores search, scroll position, pins and expanded state.
 

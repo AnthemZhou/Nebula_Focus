@@ -88,3 +88,65 @@ test('phone settings omit automatic drawer opening and desktop-only tools while 
   assert.equal(definitions.some(group => /左侧工具按钮|外部归档/.test(group.heading || '')), false);
   assert.deepEqual(f.writes, []);
 });
+
+const manifest = require('../manifest.json');
+const buildModule = {exports: {}};
+const buildInfoCode = buildSync({entryPoints: ['src/build-info.ts'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['obsidian']}).outputFiles[0].text;
+new Function('module', 'exports', 'require', buildInfoCode)(buildModule, buildModule.exports, () => ({}));
+const {runningVersion, installedVersion, versionReport, checkBuild} = buildModule.exports;
+
+function withManifest(read, dir) {
+  return {manifest: {...manifest, dir}, app: {vault: {configDir: '.obsidian-phone', adapter: {read}}}};
+}
+
+test('phone and desktop report the actual bundled version and use a matching CSS probe', () => {
+  const css = require('node:fs').readFileSync('styles.css', 'utf8');
+  assert.equal(runningVersion, manifest.version);
+  assert.deepEqual([...css.matchAll(/--nebula-focus-css-version:\s*([^;]+);/g)].map(m => m[1]), [runningVersion]);
+  for (const mobile of [true, false]) {
+    const f = fixture(mobile);
+    const find = name => f.tab.getSettingDefinitions().find(item => item.name === name);
+    assert.ok(find('更多设置').desc.includes(runningVersion));
+    assert.equal(find('检查本机版本').visible(), false);
+    f.buttonFor(find('更多设置')).click();
+    assert.equal(find('检查本机版本').visible(), true);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('device check reads a single manifest in the selected plugin folder and cleans up the active CSS probe', async () => {
+  const reads = [];
+  const read = async path => {reads.push(path); return JSON.stringify(manifest);};
+  const target = withManifest(read, 'custom/plugins/nebula-focus');
+  let removed = 0;
+  const doc = {body: {createSpan({cls}) {
+    assert.equal(cls, 'bui-build-probe');
+    return {remove: () => ++removed};
+  }}, defaultView: {setTimeout, clearTimeout, getComputedStyle: el => {
+    assert.equal(el.hidden, true);
+    return {getPropertyValue: key => key === '--nebula-focus-css-version' ? runningVersion : ''};
+  }}};
+  assert.match(await checkBuild(target, doc), /本机版本一致/);
+  assert.equal(removed, 1);
+  assert.equal(await installedVersion(withManifest(read), globalThis), runningVersion);
+  for (const path of ['bad/../dir', '/outside', 'proto:dir', 'dir\\back', '']) {
+    assert.equal(await installedVersion(withManifest(read, path), globalThis), undefined);
+  }
+  assert.deepEqual(reads, ['custom/plugins/nebula-focus/manifest.json', '.obsidian-phone/plugins/nebula-focus/manifest.json']);
+});
+
+test('missing files, cloud timeouts and mismatched program, CSS or manifests never report a successful update', async () => {
+  for (const data of ['{', null, '{}', '{"id":"other","version":"1.2.3"}', JSON.stringify({...manifest, version: 'not a version'})]) {
+    assert.equal(await installedVersion(withManifest(async () => data), globalThis), undefined);
+  }
+  assert.equal(await installedVersion(withManifest(async () => {throw new Error('offline');}), globalThis), undefined);
+  let cleared;
+  const clock = {setTimeout(cb, ms) {assert.equal(ms, 3000); queueMicrotask(cb); return 42;}, clearTimeout(id) {cleared = id;}};
+  assert.equal(await installedVersion(withManifest(() => new Promise(() => {})), clock), undefined);
+  assert.equal(cleared, 42);
+  for (const values of [['0.1.2', runningVersion], [runningVersion, '2.1.0'], [runningVersion, runningVersion, '0.1.2']]) {
+    assert.match(versionReport(...values), /版本不一致/);
+  }
+  assert.match(versionReport(undefined, runningVersion), /未识别.*\n.*\n暂时无法核对/);
+  assert.match(versionReport(runningVersion), /暂未读取/);
+});

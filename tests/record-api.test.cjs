@@ -352,3 +352,58 @@ test('rules protect newly computed fields from direct writes through an older vi
  assert.equal(schema.fields.find(field=>field.key==='金额').writable,true);
  error(await f.call({...create,properties:{派生:42}}),'read_only_field');
 });
+
+test('writes day and timed ranges together, preserves scalar start, protects existing ends and supports explicit removal', async () => {
+  const config=structuredClone(base);
+  config.views[0].nebulaRecords.fields.Period={type:'datetime'};
+  const f=fixture(config), 日期={start:'2026-11-30',end:'2026-12-02'},
+    Period={start:'2026-11-30T08:30:15.397+02:00',end:'2026-11-30T09:30Z'};
+  const initial=good(await f.call({...create,properties:{...create.properties,日期,Period}}));
+  assert.equal(initial.properties.日期,日期.start); assert.equal(initial.properties.Period,Period.start);
+  assert.deepEqual({...initial.dateRanges},{日期,Period});
+  const read=good(await f.call({action:'read',path:initial.path}));
+  assert.deepEqual({...read.dateRanges},{日期,Period}); assert.equal(read.properties.nf_date_ranges,undefined);
+  const update=(r,properties)=>f.call({action:'update',path:r.path,expectedRevision:r.revision,properties});
+  error(await update(read,{日期:'2026-11-20'}),'date_range_conflict');
+  for(const value of [{start:日期.end,end:日期.start},{start:日期.start},{start:日期.start,end:Period.end},{...日期,extra:'no'}])
+    error(await update(read,{日期:value}),'invalid_field_type');
+  const extended={...日期,end:'2026-12-04'};
+  const changed=good(await update(read,{日期:extended,Period:Period.start}));
+  assert.deepEqual({...changed.dateRanges},{日期:extended,Period});
+  const one=good(await update(changed,{日期:{start:日期.start,end:null}}));
+  assert.deepEqual({...one.dateRanges},{Period}); assert.equal(one.properties.日期,日期.start);
+  const last=good(await update(one,{Period:null}));
+  assert.equal(last.dateRanges,undefined); assert.equal(last.body,create.body);
+  assert.doesNotMatch(f.contents.get(initial.path),/nf_date_ranges|Period:/);
+});
+test('leaves imported ranges with newer or unsupported metadata intact', async () => {
+  const f=fixture(), initial=good(await f.call(create));
+  f.contents.set(initial.path,f.contents.get(initial.path).replace('---','---\nnf_date_ranges:\n  日期: {start: "2026-11-09", end: "2026-11-21"}'));
+  const read=good(await f.call({action:'read',path:initial.path}));
+  assert.equal(read.dateRanges,undefined);
+  error(await f.call({action:'update',path:read.path,expectedRevision:read.revision,properties:{日期:null}}),'date_range_conflict');
+  good(await f.call({action:'update',path:read.path,expectedRevision:read.revision,properties:{金额:31}}));
+  assert.match(f.contents.get(initial.path),/2026-11-21/);
+});
+
+test('an edit from a related record requires the same Base definition that opened the preview',async()=>{
+ const f=fixture(),before=good(await f.call(create));
+ const {schemaRevision}=good(await f.call({action:'schema'}));
+ const change={action:'update',path:before.path,expectedRevision:before.revision,properties:{金额:32},expectedSchemaRevision:schemaRevision};
+ const path='Views/Finance.base',source=f.contents.get(path),note=f.contents.get(before.path);
+ f.contents.set(path,source+'\n# updated while the editor remained open\n');
+ error(await f.call(change),'database_changed');
+ assert.equal(f.contents.get(before.path),note);
+ f.contents.set(path,source);
+ assert.equal(good(await f.call(change)).properties.金额,32);
+});
+
+test('quick entry checks the source view before reading any rows or creating a file',async()=>{
+ const f=fixture(),{schemaRevision}=good(await f.call({action:'schema'}));
+ const path='Views/Finance.base',source=f.contents.get(path),size=f.contents.size;
+ f.contents.set(path,source+'\n# view changed\n');
+ error(await f.call({...create,expectedSchemaRevision:schemaRevision}),'database_changed');
+ assert.equal(f.contents.size,size);
+ f.contents.set(path,source);
+ assert.equal(good(await f.call({...create,expectedSchemaRevision:schemaRevision})).created,true);
+});

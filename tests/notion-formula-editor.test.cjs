@@ -3,7 +3,33 @@ const assert=require('node:assert/strict');
 const {JSDOM}=require('jsdom');
 const {buildSync}=require('esbuild');
 
-const code=buildSync({entryPoints:['src/notion-formula-editor.ts'],bundle:true,write:false,format:'cjs',platform:'node',external:['obsidian']}).outputFiles[0].text;
+const code=buildSync({stdin:{resolveDir:process.cwd(),contents:'export * from "./src/notion-formula-editor";export * from "./src/notion-rule-model";export * from "./src/notion-formula-help";export * from "./src/notion-formula";'},
+  bundle:true,write:false,format:'cjs',platform:'node',external:['obsidian']}).outputFiles[0].text;
+
+test('the searchable catalogue covers the evaluator once, with executable examples and editable argument ranges',()=>{
+  const m={exports:{}};new Function('module','exports','require',code)(m,m.exports,()=>({Modal:class{}}));
+  const {formulaHelp,formulaNames,findHelp,callTemplate,parseFormula,NotionRuleModel}=m.exports;
+  const properties={Title:{type:'title'},Owners:{type:'people'},Result:{type:'formula'}};
+  const row={key:'a.md',source:'example',properties:{Title:'Name',Owners:['A'],nf_people:{Owners:[{name:'A',email:'a@example.test'}]}}};
+  const items=formulaHelp(properties,'Result');
+  assert.deepEqual(items.map(f=>f.name).sort(),[...formulaNames].sort());
+  for (const fn of items) {
+    const template=callTemplate(fn,'');
+    assert.equal(template.text,fn.example);
+    assert.doesNotThrow(()=>parseFormula(fn.example,true),fn.name);
+    properties.Result.formula={expression:fn.example};
+    const model=new NotionRuleModel({example:{properties}},[row],key=>key,true);
+    assert.doesNotThrow(()=>model.get(row,'Result'),fn.name);
+    assert.equal(template.text.slice(template.start,template.end),fn.args[0]??fn.example);
+  }
+  assert.equal(findHelp(items,'ＲＥＰＬＡＣＥ()')[0].name,'replace');
+  assert.equal(findHelp(items,'全部 正则')[0].name,'replaceAll');
+  assert.equal(findHelp(items,'平均')[0].name,'mean');
+  assert.deepEqual(findHelp(items,'正则','日期'),[]);
+  const expr=callTemplate(findHelp(items,'round')[0],'prop("标题🌈")');
+  assert.equal(expr.text,'round(prop("标题🌈"), 2)');
+  assert.equal(expr.text.slice(expr.start,expr.end),'2');
+});
 
 test('edit, preview, validate and persist one shared formula without writing record values',async()=>{
   const dom=new JSDOM('<body></body>'),doc=dom.window.document;
@@ -22,7 +48,8 @@ test('edit, preview, validate and persist one shared formula without writing rec
   proto.addClass=function(c){this.classList.add(c);};proto.removeClass=function(c){this.classList.remove(c);};
   proto.setText=function(v){this.textContent=v;};proto.empty=function(){this.replaceChildren();};
   class Modal {
-    constructor(app){this.app=app;this.contentEl=doc.body.createDiv();}
+    constructor(app){this.app=app;this.contentEl=this.modalEl=doc.body.createDiv();}
+    open(){this.onOpen();}
     setTitle(t){this.title=t;}
     close(){this.onClose();this.contentEl.remove();}
   }
@@ -46,6 +73,25 @@ test('edit, preview, validate and persist one shared formula without writing rec
     assert.equal(mirror.querySelector('.bui-syntax-'+type).textContent,value);
   assert.deepEqual([...form.querySelectorAll('.bui-formula-toolbar select')].map(s=>s.selectedOptions[0].textContent),
     ['插入字段','文字颜色','背景色']);
+  input.select();
+  form.querySelector('.bui-formula-toolbar button').click();
+  const functions=doc.querySelector('.nf-function-sheet');
+  const search=functions.querySelector('input');
+  search.value='取整';search.oninput();
+  assert.equal(functions.querySelectorAll('.nf-function-item').length,2);
+  const press=(key,isComposing=false)=>search.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key,isComposing,cancelable:true}));
+  press('ArrowDown');press('Enter',true);
+  assert.ok(functions.isConnected);
+  assert.equal(functions.querySelector('[aria-selected=true] code').textContent,'floor');
+  search.value='四舍五入';search.oninput();press('Enter');
+  assert.ok(!functions.isConnected);
+  assert.equal(input.value,'round(prop("Amount") * 2, 2)');
+  assert.equal(input.value.slice(input.selectionStart,input.selectionEnd),'2');
+  assert.equal(preview.value,'10');
+  assert.equal(writes,0);
+  const undo=form.querySelector('.nf-formula-undo');
+  assert.equal(undo.hidden,false);undo.click();
+  assert.equal(undo.hidden,true);assert.equal(input.value,'prop("Amount") * 2');
   for(const [control,color] of [['文字颜色','green'],['背景色','green']]) {
     const picker=form.querySelector('select[aria-label="'+control+'"]');
     picker.value=color;picker.onchange();
@@ -57,6 +103,7 @@ test('edit, preview, validate and persist one shared formula without writing rec
     input.value=bad;input.oninput();assert.ok(save.disabled,bad);assert.ok(preview.classList.contains('is-error'));
   }
   input.value='';input.oninput();
+  assert.equal(undo.hidden,true);
   const pick=form.querySelector('select');pick.value='Amount';pick.onchange();
   assert.equal(input.value,'prop("Amount")');
   input.value+=' + 7';input.oninput();
@@ -85,8 +132,8 @@ test('preview validates filtered relation scopes, including dormant branches and
     tasks:{properties:{Score:{type:'number'}}}
   };
   const row={key:'team',source:'teams',properties:{}};
-  const workspace={sources,rows:new Map([[row.key,row]])};
-  const preview=body=>m.exports.previewFormula({},workspace,row,'Points',
+  const workspace={sources,rows:new Map([[row.key,row]]),model:new m.exports.NotionRuleModel(sources,[row],()=>undefined,true)};
+  const preview=body=>m.exports.previewFormula(workspace,row,'Points',
     'lets(active, prop("Members").filter(current.prop("Active")), active.map('+body+').sum())');
   assert.equal(preview('current.prop("Tasks").map(current.prop("Score") + index).sum()'),0);
   assert.throws(()=>preview('if(false, current.prop("Score"), 0)'),/找不到字段/);

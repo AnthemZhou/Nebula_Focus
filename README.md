@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.11.0](https://img.shields.io/badge/version-1.11.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.11.0)
+[![Version 1.12.0](https://img.shields.io/badge/version-1.12.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.12.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -22,7 +22,7 @@
 
 从现有库开始，或单独选用[项目跟踪](examples/vault/Projects)、[内容排期](examples/vault/Content)、[想法收集](examples/vault/Bases)和[收支管理](examples/vault/Finance)示例。[模板说明](examples/README.md)列出了各自所需的文件。安装插件不会导入示例。
 
-> 1.11.0 支持本地公式与跨表汇总。试试在看板上移动任务、在画廊编辑属性，再从侧栏直接定位到相应笔记。[查看新版功能](docs/RELEASE_NOTES.md)
+> **1.12.0** 新增日历和时间线。按更新日期查找页面，在手机上从行尾菜单改期，再点开跨表汇总查看来源。[上手示例](docs/whats-new-1.12.md) · [更新说明](docs/RELEASE_NOTES.md)
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -44,7 +44,7 @@
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.11.0.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.12.0.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/README.md)。
@@ -144,7 +144,7 @@ One set of notes can power several views. Track estimated hours by project phase
 
 Start with existing notes or choose a [project tracker](examples/vault/Projects), [publishing calendar](examples/vault/Content), [idea inbox](examples/vault/Bases) or [cash flow example](examples/vault/Finance). The [template guide](examples/README.md) lists the files to copy. Installing the plugin leaves all examples out of your vault.
 
-> Version 1.11.0 adds local formulas and cross-database rollups. Move a task on a board, edit a property in the gallery or locate the original note in the sidebar. [Release notes](docs/RELEASE_NOTES.md#english)
+> **Version 1.12.0** adds calendars and timelines. Find pages by date, reschedule from a mobile row menu and inspect the sources behind a rollup. [Try the walkthrough](docs/whats-new-1.12.md#english) · [Release notes](docs/RELEASE_NOTES.md#english)
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -166,7 +166,7 @@ Opening a note can reuse an existing Base or create an [automatic view](docs/aut
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.11.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.12.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/README.md) in a separate test vault.

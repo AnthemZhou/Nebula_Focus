@@ -1,3 +1,4 @@
+import {formattedResult} from './notion-number';
 import {App, Modal, TFile, parseLinktext, setIcon} from 'obsidian';
 import type {CachedMetadata, Reference} from 'obsidian';
 import {loadRecordLayout, RECORD_LAYOUT_FILE, recordLayoutValue, relatedRecordRows} from './record-layout';
@@ -5,7 +6,7 @@ import type {RecordLayout, RecordTab} from './record-layout';
 import {recordUrl, isPreviewImage} from './record-url';
 import {findRules, loadRuleWorkspace} from './notion-rule-workspace';
 import {FormulaEditor,RollupEditor} from './notion-formula-editor';
-import {renderRuleValue} from './notion-text-style';
+import {ruleTrigger} from './notion-text-style';
 import {recordDate} from './record-date';
 import {ideaTone} from './idea-table';
 import {currencyDigits, decimalUnits, formatUnits, unavailableFormula} from './finance-model';
@@ -219,8 +220,8 @@ export class RecordInspectorModal extends Modal {
         term.setText(name);
         term.createSpan({text:kind,cls:'bui-record-badge'});
         value.empty();
-        const button = value.createEl('button',{cls:'bui-formula-trigger',attr:{'aria-label':'编辑'+kind+' · '+name}});
-        renderRuleValue(button,'error' in result ? '未取得 · '+result.error : result.value,'（空）');
+        const {button}=ruleTrigger(value,'error' in result?'未取得 · '+result.error:formattedResult(result.value,sources[row.source].properties[name]),
+          '编辑'+kind+' · '+name);
         button.onclick = () => new (type === 'formula' ? FormulaEditor : RollupEditor)(this.app,rules,row.key,name).open();
       }
       if (hint && !details.properties.some(p=>p.snapshot && !calculated.some(c=>c.name===p.name))) hint.remove();

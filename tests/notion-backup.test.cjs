@@ -407,3 +407,35 @@ test('offline imports retain linked native card layouts, multi-value choices, li
  assert.deepEqual(rules.sources[sourceId].properties['计算结果'].formula,fields['计算结果'].formula);
  assert.equal(rules.sources[sourceId].properties['计数'].rollup.function,'count');
 });
+test('offline charts can count rows by month with no numeric field and show the newest month first',t=>{
+ const f=fixture(t);
+ f.bundle.sources[0].schema['日期'].id='day';
+ const chart={id:pageId,type:'chart',name:'By month',data_source_id:sourceId,configuration:{chart_type:'line',
+  x_axis:{property_id:'day',group_by:{group_by:'month'}},y_axis:{aggregator:'count'},sort:'x_descending'}};
+ f.bundle.workspaceViews={databases:[{id:missingId,name:'Demo',views:[chart]}],nativeViews:{}};
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+ const view=JSON.parse(f.read('Views/'+missingId+'.base')).views[0];
+ assert.deepEqual(view.order,['note.日期']);
+ assert.equal(view.nebulaLayout.aggregate,'count');assert.equal(view.nebulaLayout.period,'month');
+ assert.equal(view.nebulaLayout.xOrder,'descending');assert.equal(view.nebulaLayout.y,undefined);
+});
+
+test('calendar and timeline imports match encoded property IDs to the local dates',t=>{
+ const f=fixture(t),schema=f.bundle.sources[0].schema;
+ schema['日期'].id='A%2FB';schema['截止日']={id:'end',type:'date'};
+ const views=[
+  {type:'calendar',id:pageId,name:'Week',data_source_id:sourceId,
+   configuration:{date_property_id:'A/B',view_range:'week',show_weekends:false}},
+  {type:'timeline',id:projectId,name:'Roadmap',data_source_id:sourceId,
+   configuration:{date_property_id:'A/B',end_date_property_id:'end',show_table:false,
+    preference:{zoom_level:'bi_week',center_timestamp:1792756800000}}}
+ ];
+ f.bundle.workspaceViews={databases:[{id:missingId,name:'Demo',views}],nativeViews:{}};
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+ const local=JSON.parse(f.read('Views/'+missingId+'.base')).views;
+ assert.deepEqual(local.map(v=>v.type),['nebula-calendar','nebula-timeline']);
+ assert.equal(local[0].nebulaLayout.defaultDate,'日期');assert.equal(local[0].nebulaLayout.weekends,false);
+ assert.equal(local[0].nebulaLayout.zoom,'week');
+ assert.equal(local[1].nebulaLayout.endDate,'截止日');assert.equal(local[1].nebulaLayout.showTable,false);
+ assert.equal(local[1].nebulaLayout.zoom,'bi_week');assert.equal(local[1].nebulaLayout.centerTimestamp,1792756800000);
+});

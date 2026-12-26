@@ -1,12 +1,16 @@
 import {registerTextColor} from './note-text-color';
 import {RULES_FILE} from './notion-rule-workspace';
 import {NativeFormulaCells} from './native-formula-cells';
+import {TablePreview} from './table-preview';
 import {RecordService} from './record-api';
 import {LocalCalculations} from './notion-live';
 import {createLocalBase} from './notion-new-base';
 import {registerFieldManager} from './notion-field-manager';
+import {registerAddView} from './notion-add-view';
+import {registerQuickEntry} from './notion-quick-entry';
 import {RecordRelationWatch} from './record-relation-watch';
 import {registerNotionRestore} from './notion-restore';
+import {registerBuildCheck} from './build-info';
 import {registerNotionPages} from './notion-page';
 import {registerNotionViews} from './notion-views';
 import {registerRuleTable} from './notion-rule-table';
@@ -87,7 +91,8 @@ export default class NebulaFocus extends Plugin {
   private imagePreview?: Modal;
   private ideaTables = new IdeaTables();
   private ideaWidths = new IdeaColumnWidths();
-  private nativeFormulas = new NativeFormulaCells(this.app, () => {this.ideaRows.invalidate(); this.schedule();});
+  private tablePreview = new TablePreview(this.app,()=>this.records());
+  private nativeFormulas = new NativeFormulaCells(this.app, () => {this.ideaRows.invalidate(); this.schedule();},this.tablePreview);
   private ideaRows = new IdeaRowHeights(view => this.tableRender.refreshView(view), (row, view, file) => {
     this.nativeFormulas.measure(row, file.path);
     // Reserve the same menu width in the mobile height probe as in the live row.
@@ -95,9 +100,15 @@ export default class NebulaFocus extends Plugin {
   });
   private ideaHeaders?: IdeaHeaders;
   private ideaTags = new IdeaTagEditors();
+  private refreshCardColors?: (key?:string) => void;
   private ideaTitles = new IdeaTitleEditors();
   private creationHistory?: BaseCreationHistory;
   private rowActions = new TableRowActions({
+    preview: (view,file)=>this.tablePreview.open(view,file),
+    openTab: async target=>{
+      const file=this.app.vault.getFileByPath(target.path);
+      if (file && file===target) await this.app.workspace.getLeaf('tab').openFile(file);
+    },
     canRemove: (view, file) => this.creationHistory?.canRemove(view, file) ?? false,
     remove: async (view, file) => {
       if (!this.creationHistory) throw Error('数据库历史尚未就绪');
@@ -147,7 +158,7 @@ export default class NebulaFocus extends Plugin {
     // cloud drive, fetching data.json alone can take several minutes.
     this.settingsAvailable = false;
     registerRuleTable(this);
-    registerNotionViews(this, () => this.records());
+    this.refreshCardColors = registerNotionViews(this, () => this.records(), key=>this.settingsRecord('tagOptions')[key]);
     registerNotionPages(this);
     registerNotionRestore(this, () => this.records());
     registerNotionRules(this);
@@ -179,6 +190,7 @@ export default class NebulaFocus extends Plugin {
       this.settingsAvailable = true;
     } catch {this.settingsAvailable = false;}
     if (this.disposed) return;
+    this.refreshCardColors?.();
     this.factoryRestores.push(this.propertyVisibility.installMenu());
     this.active = this.uiSettings.appearanceMode !== 'native';
     this.mobileDrawer = this.addChild(new MobileDrawerSurface(this, this.active));
@@ -188,6 +200,7 @@ export default class NebulaFocus extends Plugin {
     this.installShortcutGuides();
     registerNotionExport(this);
     registerTextColor(this);
+    registerBuildCheck(this);
     this.addCommand({id: 'open-note-database', name: '打开当前笔记的数据视图',
       checkCallback: checking => {
         const file = this.app.workspace.getActiveFile();
@@ -221,6 +234,8 @@ export default class NebulaFocus extends Plugin {
     this.recordingAssistant = this.addChild(new RecordingAssistant(this, this.records(), () => this.uiSettings.assistant, config => this.saveAssistantConfig(config)));
     this.pageSidebar.assistant = this.recordingAssistant;
     this.pageSidebar.createCalculatedBase = path=>this.records().queueWrite(()=>createLocalBase(this.app,path));
+    this.pageSidebar.addDatabaseView=registerAddView(this,()=>this.records());
+    this.pageSidebar.createEntry=registerQuickEntry(this,()=>this.records());
     this.addCommand({id:'new-calculated-base',name:'新建本地计算数据库',callback:()=>{
       this.pageSidebar?.promptCreate('database',undefined,true);
     }});
@@ -667,6 +682,7 @@ export default class NebulaFocus extends Plugin {
         tagOptions: {...this.settingsRecord('tagOptions'), [key]: {...(record(previous) ? previous : {}), added, hidden,
           ...(options.colors === undefined ? {} : {colors: {...options.colors}})}}};
       await this.saveData(next); this.uiSettings = next;
+      this.refreshCardColors?.(key);
       this.schedule();
     });
     this.settingsWrite = write.catch(() => {}); return write;
@@ -1025,7 +1041,7 @@ export default class NebulaFocus extends Plugin {
     this.ideaRows.clear();
     this.tableRender.clear();
     this.ideaHeaders?.clear();
-    this.tableDetails.clear(); this.nativeFormulas.clear();
+    this.tablePreview.close(); this.tableDetails.clear(); this.nativeFormulas.clear();
     this.tableSummary.clear();
     for (const doc of this.appearanceDocuments()) {
       for (const root of doc.querySelectorAll<HTMLElement>('[data-bui-enhanced-table]')) {

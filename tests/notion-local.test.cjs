@@ -4,7 +4,7 @@ const {buildSync}=require('esbuild');
 const {parse,stringify}=require('yaml');
 const {EventEmitter}=require('node:events');
 const {strToU8,zipSync,unzipSync}=require('fflate');
-const modules=['notion-new-base','notion-base-fields','notion-rule-workspace','notion-rule-refresh','notion-formula','notion-aggregate','notion-live','notion-formula-editor','notion-field-manager','notion-board-setup','notion-restore','notion-import-layout','record-rules'];
+const modules=['notion-rule-clock','notion-new-base','notion-base-fields','notion-rule-workspace','notion-rule-refresh','notion-formula','notion-aggregate','notion-live','notion-formula-editor','notion-field-manager','notion-board-setup','notion-restore','notion-import-layout','record-rules'];
 const code=buildSync({stdin:{contents:modules.map(k=>'export * from "./src/'+k+'";').join('\n'),loader:'ts',resolveDir:process.cwd()},bundle:true,write:false,format:'cjs',platform:'node',external:['obsidian']}).outputFiles[0].text;
 const notices=[], fm=text=>/^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
 const m={exports:{}};
@@ -85,6 +85,24 @@ function fixture(){
  const run=()=>f.updateLocalCalculations(x.app,rules,()=>true,()=>{});
  return {...x,schema,rules,a,b,run,rollup};
 }
+test('simultaneous embeds share a single rules read and index, but never reuse results on the next event',async()=>{
+ const x=fixture();
+ const vault=x.app.vault,all=vault.getMarkdownFiles.bind(vault),read=vault.cachedRead.bind(vault);
+ let indexes=0,reads=0;
+ vault.getMarkdownFiles=()=>{indexes++;return all();};
+ vault.cachedRead=async file=>{reads++;return read(file);};
+ const open=()=>f.loadRuleWorkspace(x.app,x.rules);
+ const [a,b]=await Promise.all([open(),open(),open()]);
+ assert.equal(indexes,1);assert.equal(reads,1);
+ assert.notEqual(a,b);assert.equal(a.model,b.model);
+ a.sources={};assert.ok(b.sources.items);
+ assert.equal(b.model.get(b.rows.get(x.a.path),'Result'),9.2);
+ x.update(x.b,x.read(x.b).replace('Quantity: 2','Quantity: 3'));
+ const fresh=await open();
+ assert.equal(indexes,2);assert.equal(reads,2);
+ assert.equal(fresh.model.get(fresh.rows.get(x.a.path),'Rounded'),13.8);
+ assert.equal(x.writes.length,0);
+});
 test('index pass refreshes both ends of a relation, preserves source and stops after one write per changed note',async()=>{
  const x=fixture();
  const foreign=x.add('Tests/NotAMember.md','---\nnf_source_collection: items\nQuantity: 8\nUnit: 5\n---\n');
@@ -151,6 +169,16 @@ test('source-only migration keeps customized Bases settings and formulas, repair
  const original=JSON.parse(x.contents.get(f.RULES_FILE));original.sources[sid].properties.Twice.formula.expression='prop("N") * 3';
  x.contents.set(f.RULES_FILE,JSON.stringify(original));
  assert.equal((await f.prepareLocalUpgrade(x.app)).edits.length,0);
+});
+test('restore a descending chart that counts documents without a numerical measure',()=>{
+ const s=snapshot(),raw=s.data['view/'+view];
+ raw.type='chart';
+ raw.configuration={chart_type:'line',x_axis:{property_id:'S',group_by:{group_by:'month'}},y_axis:{aggregator:'count'},sort:'x_descending'};
+ const first=f.readNotionBackup(s.zip()).files.get(s.base)[0].layout;
+ assert.equal(first.aggregate,'count');assert.equal(first.xOrder,'descending');assert.equal(first.period,'month');
+ assert.equal(first.x,'Stage');assert.equal(first.y,undefined);
+ raw.configuration.y_axis.aggregator='average';
+ assert.throws(()=>f.readNotionBackup(s.zip()),/纵轴/);
 });
 test('unsafe paths and changes between preview and save are rejected',async()=>{
  const s=snapshot(),x=environment();x.contents.set('.notion-backup/Notion-source.zip',s.zip());
@@ -384,7 +412,7 @@ test('create two empty local Bases and compute a new rollup of a formula through
  assert.notEqual(items,orders);
  assert.equal(x.app.vault.getMarkdownFiles().length,0);
  assert.equal(f.readRuleDocument(x.read(rules)).autoRefresh,true);
- assert.deepEqual(parsed(parts).views.map(v=>v.type),['table','nebula-board','nebula-gallery','nebula-list','nebula-feed']);
+ assert.deepEqual(parsed(parts).views.map(v=>v.type),['table','nebula-board','nebula-gallery','nebula-list','nebula-feed','nebula-calendar','nebula-timeline']);
  const add=async (file,key,type,setting)=>{
   const target=table(file),folder=sources()[target.source].folder;
   const field=f.inputField(rules,sources(),key,type,setting);
@@ -447,4 +475,194 @@ test('fresh Bases reuse nearest rules without changing refresh preference and un
  assert.throws(()=>f.inputField(rules,{},'target','relation','foreign'));
  assert.throws(()=>f.inputField(rules,{},'A','select','A,A'));
  assert.throws(()=>f.inputField(rules,{},'A','number','hidden'));
+});
+
+test('let, map, first and nested rollups keep both ends when only a remote end changes',async()=>{
+ const x=fixture(),fields=x.schema.sources.master.properties;
+ x.schema.sources.items.properties.Period={type:'date'};
+ x.update(x.b,x.read(x.b).replace('Unit: 4.6','Unit: 4.6\nPeriod: 2026-01-30\nnf_date_ranges:\n  Period: {start: 2026-01-30, end: 2026-02-04}'));
+ const formula=expression=>({type:'formula',formula:{expression}});
+ const rollup=method=>({type:'rollup',rollup:{relation_property_name:'Rows',rollup_property_name:'Period',function:method}});
+ fields.Original=rollup('show_original');fields.Latest=rollup('latest_date');
+ fields.Earliest=rollup('earliest_date');fields.Days=rollup('date_range');
+ fields.Nested=formula('let(span, prop("Rows").map(current.prop("Period")).first(), dateBetween(span.dateEnd(),span.dateStart(),"days"))');
+ fields.ViaFirst=formula('prop("Rows").first().prop("Period").dateEnd()');
+ fields.Again=formula('prop("Original").first().dateEnd()');
+ fields.Scalar=formula('formatDate(prop("Rows").first().prop("Period"),"YYYY-MM-DD")');
+ x.update(x.rules,JSON.stringify(x.schema));
+ const idx=new f.CalculationIndex(),run=()=>f.updateLocalCalculations(x.app,x.rules,()=>true,()=>{},idx);
+ for (const [end,days] of [['2026-02-04',5],['2026-02-08',9]]) {
+  x.update(x.b,x.read(x.b).replace('end: 2026-02-04','end: '+end));idx.mark(x.b.path);
+  assert.equal((await run()).errors,0);
+  const read=parse(fm(x.read(x.a)));
+  assert.equal(read.Nested,days);assert.equal(read.Days,days);assert.equal(read.Latest,end);
+  assert.equal(read.Earliest,'2026-01-30');assert.equal(read.Scalar,'2026-01-30');
+  assert.equal(read.ViaFirst,end);assert.equal(read.Again,end);
+  assert.deepEqual(read.Original,['2026-01-30 → '+end]);
+ }
+});
+test('date aggregates reject invalid calendar days and reversed dates, compare actual times and retain whole calendar days',()=>{
+ const a=f.summarize;
+ assert.equal(a('date_range',['2026-03-07','2026-03-09']),2);
+ assert.equal(a('date_range',['2026-01-31 → 2026-02-02','2026-01-12']),21);
+ assert.equal(a('latest_date',['2026-02-02T09:00+09:00','2026-02-02T02:00Z']),'2026-02-02T02:00Z');
+ for(const v of ['2026-02-30','abc','2026-01-04 → 2026-01-03','2026-02-01 → 2026-02-03 → 2026-02-04'])
+   assert.throws(()=>a('latest_date',[v]),/日期/);
+});
+
+test('formula string matching and replacement handle Unicode, captures, empty matches and bounded expansion',()=>{
+ const ev=expr=>f.evaluateFormula(f.parseFormula(expr,true),key=>key==='Title'?'图12 甲3 👋':'');
+ assert.equal(ev('prop("Title").test("[0-9]+")'),true);
+ assert.equal(ev('test("a","[0-9]")'),false);
+ assert.deepEqual(ev('match(prop("Title"),"[0-9]+")'),['12','3']);
+ assert.deepEqual(ev('match("two","[0-9]+")'),[]);
+ assert.deepEqual(ev('match("👋上海", ".")'),['👋','上','海']);
+ assert.equal(ev('prop("Title").replace("[0-9]+","#")'),'图# 甲3 👋');
+ assert.equal(ev('prop("Title").replaceAll("([0-9]+)","[$1]")'),'图[12] 甲[3] 👋');
+ assert.equal(ev('replaceAll("abc","^|$","!")'),'!abc!');
+ assert.equal(ev('replaceAll("123","[0-9]","$$$&")'),'$1$2$3');
+ assert.equal(ev('repeat("列",3)'),'列列列');
+ assert.equal(ev('repeat("列",0)'),'');
+ assert.throws(()=>ev('prop("Title").match("[a-")'),/RE2/);
+ assert.throws(()=>ev('repeat("a",80000)'),/过长/);
+ assert.throws(()=>ev('repeat("a",-1)'),/次数/);
+ assert.throws(()=>ev('repeat("a",6000).match("a")'),/过多/);
+ assert.throws(()=>ev('repeat("a",6000).replaceAll("(.+)",repeat("$1",20))'),/过长/);
+ assert.equal(ev('add(2,4).multiply(5).subtract(3).divide(3)'),9);
+ assert.equal(ev('cbrt(-8)'),-2);assert.throws(()=>ev('divide(3,0)'),/除数/);
+});
+
+test('one evaluation reuses invariant nested lists but never captures an outer item, index or a previous record',()=>{
+ const formula=f.parseFormula('prop("Values").map(prop("Values").filter(current > 1).length() + index).sum()',true);
+ let reads=0;
+ const run=list=>f.evaluateFormula(formula,()=>{reads++;return list;});
+ assert.equal(run([1,2,3]),9);
+ assert.equal(reads,2);
+ assert.equal(run([1,0]),1);assert.equal(reads,4);
+ const ev=source=>f.evaluateFormula(f.parseFormula(source,true),()=>null);
+ assert.deepEqual(ev('[1,2,3].map(let(bound,current, [1,2,3].filter(current > bound).length()))'),[2,1,0]);
+ assert.deepEqual(ev('[["a"],["b","c"]].map(current.map(index + 1).sum())'),[1,3]);
+ assert.deepEqual(ev('[1,2,3].map(index + [4,5].map(index).sum())'),[1,2,3]);
+ assert.deepEqual(ev('[1,2].map(if(current==1,"ok",repeat("b",current)))'),['ok','bb']);
+ const rel=f.relationList(['a','b','c'],k=>k==='a'?1:2);
+ assert.deepEqual(f.evaluateFormula(f.parseFormula('prop("Rows").map(current.prop("Value")+index)',true),()=>rel),[1,3,4]);
+});
+test('overgrown intermediate expressions stop safely and the next evaluation still runs',()=>{
+ const ev=(source,list=[])=>f.evaluateFormula(f.parseFormula(source,true),()=>list);
+ assert.throws(()=>ev('('.repeat(500)+'1'+')'.repeat(500)),/嵌套/);
+ assert.throws(()=>ev('1'+' + 2'.repeat(400)),/嵌套/);
+ assert.throws(()=>ev('prop("Test").join(repeat("A",65536))',Array(100).fill('')),/过长/);
+ assert.throws(()=>ev('let(x, prop("Test"), x.map(x).length())',Array(1000).fill(1)),/中间结果/);
+ assert.throws(()=>ev('prop("Test").map(let(x,current,prop("Test").map(current+x).sum()))',Array(600).fill(1)),/计算步骤|中间结果/);
+ assert.equal(ev('prop("Test").sum()',[1,2]),3);
+});
+
+test('local upgrade carries calendar and timeline date fields through the same offline restore path',async()=>{
+ for (const type of ['calendar','timeline']) {
+  const s=snapshot(),x=environment();
+  Object.assign(s.data['datasource/'+sid].properties,{Start:{type:'date',id:'A%2FB'},End:{type:'date',id:'end'}});
+  const payload=s.data['view/'+view];
+  payload.type=type;payload.configuration=type==='calendar'?{date_property_id:'A/B',view_range:'week',show_weekends:false}:
+     {date_property_id:'A/B',end_date_property_id:'end',show_table:false,preference:{zoom_level:'quarter',center_timestamp:1792756800000}};
+  const file=x.add(s.base,s.baseText);
+  x.contents.set('.notion-backup/Notion-source.zip',s.zip());
+  await f.applyLocalUpgrade(x.app,await f.prepareLocalUpgrade(x.app));
+  const [restored]=parse(x.read(file)).views;
+  assert.equal(restored.type,'nebula-'+type);
+  const layout=restored.nebulaLayout;
+  assert.equal(layout.defaultDate,'Start');
+  if (type==='calendar') {
+   assert.equal(layout.zoom,'week');assert.equal(layout.weekends,false);
+  } else {
+   assert.equal(layout.zoom,'quarter');assert.equal(layout.endDate,'End');
+   assert.equal(layout.centerTimestamp,1792756800000);assert.equal(layout.showTable,false);
+  }
+  assert.equal((await f.prepareLocalUpgrade(x.app)).edits.length,0);
+  payload.configuration.date_property_id='lost';
+  assert.throws(()=>f.readNotionBackup(s.zip()),/日期字段/);
+ }
+});
+
+test('minute changes update only timed sources and their consumers, including clock corrections and midnight',async()=>{
+ const x=fixture(),index=new f.CalculationIndex();
+ x.schema.sources.items.properties.Subtotal.formula.expression='minute(now())';
+ x.schema.sources.days={folder:'Data/Days',properties:{Today:{type:'formula',formula:{expression:'today()'}}}};
+ x.schema.sources.static={folder:'Data/Fixed',properties:{Const:{type:'formula',formula:{expression:'4 + 4'}}}};
+ const day=x.add('Data/Days/M.md','---\nnf_source_collection: days\n---\n');
+ for(let i=0;i<36;i++) x.add('Data/Fixed/'+i+'.md','---\nnf_source_collection: static\nConst: 8\n---\n');
+ x.update(x.rules,JSON.stringify(x.schema));
+ const run=(date,hour,minute)=>f.updateLocalCalculations(x.app,x.rules,()=>true,()=>{},index,new Date(2026,0,date,hour,minute));
+ assert.equal((await run(1,23,58)).evaluated,40);
+ assert.equal((await run(1,23,59)).evaluated,3);
+ assert.equal(parse(fm(x.read(x.a))).Rounded,59);
+ assert.equal((await run(1,23,59)).evaluated,0);
+ assert.equal((await run(2,0,0)).evaluated,4);
+ assert.equal(parse(fm(x.read(day))).Today,'2026-01-02');
+ assert.equal(parse(fm(x.read(x.a))).Rounded,0);
+ assert.equal((await run(1,23,52)).evaluated,4);
+ assert.equal(parse(fm(x.read(day))).Today,'2026-01-01');
+ assert.equal(parse(fm(x.read(x.a))).Rounded,52);
+});
+
+test('a conditional formula can release and reacquire a reader without altering its relation',async()=>{
+ const x=fixture(),index=new f.CalculationIndex(),fields=x.schema.sources.master.properties;
+ fields.Enabled={type:'checkbox'};
+ fields.Result={type:'formula',formula:{expression:'if(prop("Enabled"), prop("Rows").map(current.prop("Subtotal")).sum(), 1)'}};
+ x.update(x.rules,JSON.stringify(x.schema));
+ x.update(x.a,x.read(x.a).replace('Rows:', 'Enabled: true\nRows:'));
+ const run=()=>f.updateLocalCalculations(x.app,x.rules,()=>true,()=>{},index);
+ await run();
+ assert.equal(parse(fm(x.read(x.a))).Rounded,9.2);
+ x.update(x.a,x.read(x.a).replace('Enabled: true','Enabled: false'));index.mark(x.a.path);
+ assert.equal((await run()).evaluated,2);
+ x.update(x.b,x.read(x.b).replace('Quantity: 2','Quantity: 4'));index.mark(x.b.path);
+ assert.equal((await run()).evaluated,1);
+ assert.equal(parse(fm(x.read(x.a))).Rounded,1);
+ x.update(x.a,x.read(x.a).replace('Enabled: false','Enabled: true'));index.mark(x.a.path);
+ assert.equal((await run()).evaluated,2);
+ assert.equal(parse(fm(x.read(x.a))).Rounded,18.4);
+ x.update(x.b,x.read(x.b).replace('Quantity: 4','Quantity: 5'));index.mark(x.b.path);
+ assert.equal((await run()).evaluated,3);
+ assert.equal(parse(fm(x.read(x.a))).Rounded,23);
+});
+
+test('an abandoned pass neither commits speculative edges nor swallows a late metadata notification',()=>{
+ const index=new f.CalculationIndex(),sources={items:{properties:{}}};
+ const rows=['a','b','c'].map(key=>({key,source:'items',properties:{}}));
+ const pass=()=>index.start('rules',sources,rows);
+ const first=pass();first.observe('a','b');first.commit();
+ index.mark('a');
+ const stale=pass();stale.observe('a','c');
+ index.mark('b');stale.commit();
+ const fresh=pass();assert.ok(fresh.selected('b'));assert.ok(fresh.selected('a'));
+ fresh.observe('a','b');fresh.commit();
+ index.mark('c');assert.equal(pass().selected('a'),false);
+});
+
+test('live embeds and cards share one clock per view and resume only relevant time-dependent chains',()=>{
+ const sources={
+  a:{properties:{children:{relation:{data_source_id:'b'}}}},
+  b:{properties:{parent:{relation:{data_source_id:'a'}},time:{formula:{expression:'minute(now())'}}}},
+  c:{properties:{day:{formula:{expression:'today()'}}}},
+  d:{properties:{label:{formula:{expression:'"today()" /* now() */'}}}}
+ };
+ const doc=new EventTarget();doc.visibilityState='visible';
+ const pending=new Map();
+ const win={document:doc,setTimeout(fn,ms){pending.set(fn,ms);return fn;},clearTimeout(fn){pending.delete(fn);}};
+ let count=0, now=new Date(2026,4,5,16,7,12);
+ const clock=new f.RuleTimer(()=>now);
+ const add=id=>clock.include(win,sources,f.relatedRuleSources(sources,[id]),()=>count++);
+ const focus=()=>doc.dispatchEvent(new Event('visibilitychange'));
+ add('d');assert.equal(pending.size,0);
+ add('c');const previous=[...pending.keys()][0];
+ add('a');add('c');
+ assert.deepEqual([...pending.values()],[48000]);
+ // A cancelled timer may already be queued. A browser timer may also fire early.
+ now=new Date(2026,4,5,16,7,59,999);
+ previous();[...pending.keys()][0]();assert.deepEqual([...pending.values()],[1]);
+ doc.visibilityState='hidden';now=new Date(2026,4,5,16,9);
+ [...pending.keys()][0]();focus();assert.equal(count,0);
+ doc.visibilityState='visible';focus();focus();assert.equal(count,1);assert.equal(pending.size,0);
+ add('b');now=new Date(2026,4,5,15,9);focus();assert.equal(count,2);
+ add('a');clock.reset();now=new Date(2026,4,6,15,9);focus();assert.equal(count,2);assert.equal(pending.size,0);
 });

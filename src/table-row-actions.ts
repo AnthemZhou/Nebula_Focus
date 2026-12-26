@@ -3,7 +3,12 @@ import {IdeaFile, IdeaView, isHtmlElement, isNativeTableView} from './idea-nativ
 import {guardTouchScrollClicks} from './mobile-popover';
 
 type Binding = {view: IdeaView; file: IdeaFile; path: string; cell: HTMLElement; button: HTMLButtonElement; shade: HTMLElement; cleanup(): void};
-type Actions = {canRemove(view: unknown, file: IdeaFile): boolean; remove(view: unknown, file: IdeaFile): Promise<void>};
+type Actions = {
+  canRemove(view: unknown, file: IdeaFile): boolean;
+  remove(view: unknown, file: IdeaFile): Promise<void>;
+  preview?(view:IdeaView,file:IdeaFile):void;
+  openTab?(file:IdeaFile):Promise<void>;
+};
 
 /** One explicit file action per visible record, independent of title semantics.
  * Bind the file identity, not its row index: filtering/recycling cannot change
@@ -38,6 +43,11 @@ export class TableRowActions {
         event.preventDefault(); event.stopPropagation();
         if (!this.current(binding)) return;
         const menu = new Menu();
+        this.addPreview(menu,binding);
+        if (this.actions.openTab) menu.addItem(item=>item.setTitle('在新标签页中打开').setIcon('external-link').onClick(()=>{
+          if (this.current(binding)) void this.actions.openTab?.(binding.file).catch(()=>new Notice('无法打开这条记录'));
+        }));
+        if (this.actions.preview || this.actions.openTab) menu.addSeparator();
         this.addRemoveItem(menu, binding);
         const bounds = button.getBoundingClientRect();
         menu.showAtPosition({x: bounds.left, y: bounds.bottom});
@@ -98,10 +108,19 @@ export class TableRowActions {
     if (context?.event.eventPhase === 0) {this.context = undefined; return false;}
     const binding = context?.binding;
     if (!binding || binding.file !== file || !this.current(binding)) return false;
+    this.addPreview(menu,binding);
     this.addRemoveItem(menu, binding);
     return true;
   }
 
+  private addPreview(menu:Menu,binding:Binding) {
+    if (!this.actions.preview) return;
+    menu.addItem(item=>item.setTitle('预览记录').setIcon('panel-right-open').onClick(()=>{
+      if (!this.current(binding)) return;
+      try {this.actions.preview?.(binding.view,binding.file);}
+      catch {new Notice('未能打开记录预览，请刷新视图后重试');}
+    }));
+  }
   private addRemoveItem(menu: Menu, binding: Binding) {
     menu.addItem(item => item.setTitle('将页面移到回收站').setIcon('trash-2').setWarning(true).onClick(() => {
       if (!this.current(binding)) return;

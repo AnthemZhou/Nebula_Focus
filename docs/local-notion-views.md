@@ -1,10 +1,10 @@
 # 本地公式、汇总与卡片视图
 
-Nebula Focus 1.11 在 Obsidian 内计算记录属性。新建数据库和已导入的数据库使用同一套功能。计算、预览和修改关联都可离线进行，前提是相应的笔记、规则和附件已下载到本机。
+从 1.11 起，Nebula Focus 可以在 Obsidian 内计算记录属性。下文的日历、时间线、添加视图和函数选择器需要 [1.12.0](whats-new-1.12.md)。新建数据库和已导入的数据库使用同一套功能。计算、预览和修改关联都可离线进行，前提是相应的笔记、规则和附件已下载到本机。
 
 ## 做一张会自动更新的项目表
 
-1. 打开命令面板，运行 **新建本地计算数据库**，创建「任务」。用同一命令在同一位置创建「项目」。也可以在侧栏新建数据库时勾选「带本地计算、看板、画廊、列表和动态」。
+1. 打开命令面板，运行 **新建本地计算数据库**，创建「任务」。用同一命令在同一位置创建「项目」。也可以在侧栏新建数据库时勾选「启用公式、汇总和卡片视图」。
 2. 打开「任务」数据库，运行 **管理数据库公式与汇总**，选择「表格」。展开 **添加普通属性或关联**，分别添加「单件工时」和「数量」两个数字属性。每添加一个属性，重新打开管理窗口即可继续。
 3. 在「新属性名称」输入「工时」，点 **添加公式**。输入下面的表达式，查看预览后保存。
 
@@ -36,6 +36,12 @@ Nebula Focus 1.11 在 Obsidian 内计算记录属性。新建数据库和已导�
 
 表达式参照 [Notion 公式语法](https://www.notion.com/help/formula-syntax)。本地解释器支持常用算术与条件、文本、列表、关联遍历、日期、样式和变量等操作。它不执行任意 JavaScript。保存前会检查可识别的字段引用和循环依赖。遇到不支持的函数、缺失的关联或没有完整导入的字段，先查看预览或打开「查看当前记录的本地核算」排查。不要把上次保存的值当作当前计算结果。
 
+### 修改公式并校验结果
+
+在 1.12.0 里，打开计算结果，点「插入函数」，按用途或名称筛选函数。用「插入字段」选择实际属性，先在一条记录上预览，再切换预览记录检查空值、零和日期。取消编辑可以保留原规则。更改规则或关联时，如果本地文件已被其他窗口修改，先重新打开核对内容。
+
+使用关联时，确认两端都在本机，并且目标记录可读。只改原记录即可触发下游重算。检查问题时，沿着「关联 → 汇总 → 使用汇总的公式」逐项核对。首次打开云端仓库时，等相关笔记和规则下载完成再编辑。可对照 [Notion 关联和汇总](https://www.notion.com/help/relations-and-rollups)理解这两类字段。
+
 ## 使用视图
 
 | 视图 | 常用操作 |
@@ -44,11 +50,15 @@ Nebula Focus 1.11 在 Obsidian 内计算记录属性。新建数据库和已导�
 | 看板 | 选择分组依据，调整分组顺序和空列。桌面端拖动，手机端在卡片的「…」菜单选择「移至」。短时间内可通过提示撤销移动 |
 | 列表 | 按属性分组，展开分组查看记录，可切换是否显示属性名 |
 | 动态 | 选择时间字段，按时间查看内容摘要。没有时间字段时采用本地笔记的修改时间 |
-| 折线图 | 选择横轴、纵轴、系列和计算方式。点击图例切换系列，在图中选择位置查看具体数值 |
+| 折线图 | 选择横轴、纵轴、系列和计算方式。点击图例切换系列，选中数据点查看明细 |
+| 日历 | 点日期看当天条目。从「未安排」给空日期排期，或点「改期」修改可写日期。窄屏下打开「日程选项」 |
+| 时间线 | 按时间段查看跨日条目。日期可以来自同一范围或两个属性，跨日改期会尽量保留时间和原有跨度 |
 
 在画廊、看板、列表和动态中，可以选择居中预览、当前页或新标签页。居中预览支持左右方向键浏览。点击铅笔修改可写属性，点击关联名称打开原笔记。若两条记录同名，关联选择器会附上路径帮助分辨。预览只加载本库内的图片，长文、复杂嵌入与不能直接编辑的属性请打开原笔记。
 
 看板需要能写入的选项字段才可移动卡片。若备份缺少可用的分组字段，选择已有字段或用「新建分组属性」建立一列。原有记录保留在未分组，移动卡片时才改变分组值。重复点击保存不会重复发起同一次写入，发生并发修改时请重开预览后再保存。
+
+在 1.12.0 中，从数据库菜单或命令面板选择 **添加数据库视图**，指定原视图、布局和名称。新视图会追加到同一份 `.base` 配置中。表格的行菜单也可以「预览记录」。仅想改变自己从侧栏打开时看到的布局，可以用「选择数据库视图」中的星标，无需改动数据库设置。
 
 ## 导入和数据保护
 
@@ -59,6 +69,8 @@ Nebula Focus 1.11 在 Obsidian 内计算记录属性。新建数据库和已导�
 - **边界**　来源未提供的视图配置不能精确恢复。动态视图可按本地日期重建。公式和汇总只支持已实现的语法、字段类型和聚合方法。插件不把本地修改回写到 Notion，也不自动下载受限附件。
 
 ## English quick start
+
+[Version 1.12.0](whats-new-1.12.md#english) adds a calendar, a timeline, a function picker and an **添加数据库视图** command. Start with an existing view, give the new layout a unique name and select the date or grouping property when prompted. Open the schedule menu on narrow screens to find undated items. Use the date controls to schedule or move a record. File creation and modification times are read-only. Click a calculated result, insert a function and check another record in the preview before saving. Wait for linked files to finish downloading before making changes.
 
 Run **新建本地计算数据库** to create a local database with table, board, gallery, list and feed tabs. Open **管理数据库公式与汇总** from the command palette to add typed properties, links, formulas and rollups. Click a calculated value to edit the shared rule. Use a card’s preview to edit properties, select related records or open the original note. A separate line chart view supports multiple series.
 

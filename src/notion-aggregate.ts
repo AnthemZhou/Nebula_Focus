@@ -1,4 +1,5 @@
 import {displayRuleValue, isStyled, type RuleValue} from './notion-text-style';
+import {dateEdge,isoDate} from './notion-formula-date';
 
 // A zero amount and an unchecked checkbox are both present values. Notion's
 // empty() predicate for formulas deliberately has different semantics.
@@ -16,7 +17,7 @@ export function rollupMethods(type?: string) {
   return (Object.keys(rollupNames) as RollupMethod[]).filter(name => {
     if (['sum','average','median','min','max','range'].includes(name)) return ['number','formula','rollup'].includes(type ?? '');
     if (name.includes('checked')) return type === 'checkbox' || type === 'formula';
-    if (name.includes('date')) return ['date','created_time','last_edited_time'].includes(type ?? '');
+    if (name.includes('date')) return ['date','created_time','last_edited_time','formula','rollup'].includes(type ?? '');
     return true;
   });
 }
@@ -46,14 +47,20 @@ export function summarize(method: string, values: RuleValue[]): RuleValue {
       return method.startsWith('percent_') ? ratio(count) : count;
     }
     case 'earliest_date': case 'latest_date': case 'date_range': {
-      const days = present.map(v => {
-        if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(v) || !Number.isFinite(Date.parse(v)))
-          throw Error('汇总字段包含无效日期');
-        return v;
-      }).sort((a,b) => Date.parse(a) - Date.parse(b));
-      if (!days.length) return null;
-      if (method === 'date_range') return (Date.parse(days[days.length-1])-Date.parse(days[0])) / 86400000;
-      return method === 'earliest_date' ? days[0] : days[days.length-1];
+      if (!present.length) return null;
+      let first=Infinity,last=-Infinity,earliest='',latest='';
+      for(const value of present) {
+        if (typeof value!=='string') throw Error('汇总字段包含无效日期');
+        const start=dateEdge(value),end=dateEdge(value,true);
+        const a=isoDate(start),b=end===start?a:isoDate(end);
+        // All-day dates measure calendar days, including on a DST boundary.
+        const from=a.dayOnly?a.wall.getTime():a.instant,to=b.dayOnly?b.wall.getTime():b.instant;
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from>to) throw Error('汇总字段包含无效日期区间');
+        if (from<first) {first=from;earliest=start;}
+        if (to>last) {last=to;latest=end;}
+      }
+      if (method === 'date_range') return (last-first)/86400000;
+      return method === 'earliest_date'?earliest:latest;
     }
   }
   const numbers = present.map(v => {

@@ -1,3 +1,4 @@
+import {isImeKey} from './ime-key';
 import {Notice, setIcon} from 'obsidian';
 import {ideaTone} from './idea-table';
 import {applyTagOrder, cleanTagOrder, cleanTagColors, TAG_COLORS, ideaTagOrderKey, mergeTagOrder, IdeaTagOrderStore, IdeaTagOptions} from './idea-tag-order';
@@ -183,7 +184,7 @@ export class IdeaTagEditors {
     };
     const keydown = (event: Event) => {
       const key = event as KeyboardEvent;
-      if (key.defaultPrevented || key.isComposing || key.keyCode === 229 || !unmodified(key) ||
+      if (key.defaultPrevented || isImeKey(key) || !unmodified(key) ||
           !['Enter', ' '].includes(key.key)) return;
       const target = this.target(current, event.target) ?? this.keyboardTarget(current, event.target);
       if (!target) return;
@@ -505,7 +506,7 @@ export class IdeaTagEditors {
     });
     panel.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.isComposing || edit.composing || event.keyCode === 229 || edit.imeEnded) return;
+      if (isImeKey(event) || edit.composing || edit.imeEnded) return;
       if (event.key === 'Escape') {event.preventDefault(); close(); edit.input.focus({preventScroll: true});}
       if (event.key === 'Enter' && event.target === name) {event.preventDefault(); void action('rename', name.value.trim());}
     });
@@ -663,7 +664,7 @@ export class IdeaTagEditors {
   }
 
   private keydown(edit: Editor, event: KeyboardEvent) {
-    if (event.isComposing || edit.composing || event.keyCode === 229) return;
+    if (isImeKey(event) || edit.composing) return;
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation();
       if (edit.drag) this.cancelDrag(edit);

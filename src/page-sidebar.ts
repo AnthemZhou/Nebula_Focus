@@ -1,20 +1,35 @@
 import type {RecordingAssistant} from './assistant';
-import {Component, FileView, ItemView, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, TFolder, View, WorkspaceLeaf, setIcon, type ViewState} from 'obsidian';
+import {Component, FileView, ItemView, MarkdownView, Menu, Notice, Platform, Plugin, TFile, TFolder, View, WorkspaceLeaf, setIcon, type ViewState} from 'obsidian';
 import {NebulaFocusSettings} from './settings';
 import type {FontPreferences} from './font-appearance';
 import type {PageArchiveActions} from './archive-controller';
 import type {RightWorkspaceController} from './right-workspace';
 import type {RibbonController} from './ribbon-controller';
 import type {RemindersController} from './reminders';
-import {SidebarSearchModal} from './sidebar-search';
-import {indexSidebarNodes, pageParents, pageLocation, type SearchScope} from './sidebar-catalog';
+import {SidebarSearchModal, type PageJump} from './sidebar-search';
+import {activityLocation, indexSidebarNodes, pageParents, pageLocation, type SearchScope} from './sidebar-catalog';
+import {SidebarCreateModal, type SidebarCreation} from './sidebar-create';
+import {hiddenForNode, hiddenNotice, HiddenItemsModal, sidebarUndoNotice} from './sidebar-hidden';
+import {mergeSidebarOrder, reorderPins, SidebarOrderPicker, undoSidebarOrder} from './sidebar-order';
+import {type DirectoryStep, SidebarDirectory} from './sidebar-directory';
+import {SidebarDrag} from './sidebar-drag';
+import {fitSidebar} from './sidebar-layout';
+import {SidebarMenu, type SidebarActionSheet} from './sidebar-menu';
+import {SidebarBaseViews,preferredSidebarView,remapSidebarViews} from './sidebar-base-views';
+import {copyText} from './copy-text';
+import {guardTouchScrollClicks} from './mobile-popover';
 import {SidebarViewport} from './sidebar-viewport';
+import {SidebarPositions, type ReadingPlaces} from './sidebar-positions';
+import {pageStep, SidebarTypeahead} from './sidebar-keys';
+import {ActivityCalendar, activityGroups, ActivityIndex, activityPeriod, activityStamp, fileTime, sameActivity,
+  type ActivityChange, type ActivityGroup, type ActivityPeriod} from './sidebar-activity';
 import {PageNode, PageSort, PageTreeSettings, type PageSection, sectionLabels, buildPageTree, flattenPages, readPageTreeSettings,
-  importedPageLabel, pageOrderGroup, pageSortLabels, remapPageSettings, reorderPages, sourceId, validPageName} from './page-tree';
+  importedPageLabel, pageOrderGroup, pageSortLabels, remapPageSettings, reorderPages, sourceId} from './page-tree';
 
 export const PAGE_SIDEBAR_TYPE = 'nebula-pages';
 let nextViewId = 0;
-type PageNavigationState = {query: string; scroll: number; expanded: string[]; mobileQuery?: string};
+type PageNavigationState = {query: string; scroll: number; expanded: string[]; mobileQuery?: string; directory?:DirectoryStep[];
+  places?:ReadingPlaces};
 type SuspendedPage = {state: ViewState; navigation?: PageNavigationState};
 type SortSelection = Pick<PageTreeSettings, 'sort' | 'sortBeforeRecent'>;
 type Disclosure = {reset: boolean; folders: Map<string,boolean>; sections: Map<PageSection,boolean>};
@@ -23,10 +38,8 @@ function sectionFor(node: PageNode): PageSection {
   return node.kind === 'database' ? 'databases' : node.folderPath ? 'projects' : 'pages';
 }
 
-function activityStamp(time: Date, today: Date) {
-  if (time.toDateString() === today.toDateString()) return time.toTimeString().slice(0, 5);
-  const day = `${time.getMonth() + 1}/${time.getDate()}`;
-  return time.getFullYear() === today.getFullYear() ? day : `${time.getFullYear()}/${day}`;
+function isOutlineGroup(key: PageSection | ActivityPeriod): key is PageSection {
+  return Object.hasOwn(sectionLabels,key);
 }
 
 export class PageSidebar extends Component {
@@ -37,6 +50,8 @@ export class PageSidebar extends Component {
   assistant?: RecordingAssistant;
   openReminders?: () => Promise<void>;
   createCalculatedBase?: import('./notion-new-base').NewBase;
+  addDatabaseView?: (path:string)=>Promise<void>;
+  createEntry?: (path:string)=>Promise<boolean>;
   reminderName?: () => string;
   renameReminders?: () => void;
   onCatalogChange?: () => void;
@@ -44,6 +59,7 @@ export class PageSidebar extends Component {
   readonly views = new Set<PageSidebarView>();
   private writes: Promise<unknown> = Promise.resolve();
   private pendingSort?: SortSelection;
+  private pendingActivity?: {byDate: boolean};
   private pendingDisclosure?: Disclosure;
   private timer = 0;
   private startupTimer = 0;
@@ -66,7 +82,18 @@ export class PageSidebar extends Component {
   get app() {return this.plugin.app;}
   get isEnabled() {return this.enabled && !this.stopped;}
   get sort() {return this.pendingSort?.sort ?? this.settings.sort;}
+  get byDate() {
+    return this.sort === 'modified' && (this.pendingActivity?.byDate ?? !!this.settings.activityByDate);
+  }
   private treeCache?: PageNode[];
+  private activityIndex?: ActivityIndex;
+  private calendar = new ActivityCalendar(window,() => {
+    for (const view of this.views) view.updateCalendar();
+  });
+  watchCalendar() {this.calendar.setActive(this.isEnabled && this.sort === 'modified' && this.views.size > 0);}
+  private activityEdits = new Map<string,number>();
+  private rebuild = false;
+  private importedLabels = new Map<string,{title?:string; aliases?:string[]}>();
   private catalogs = new Map<string, Map<string,string>>();
 
   private sourceNames(root: string) {
@@ -121,20 +148,40 @@ export class PageSidebar extends Component {
     });
   }
 
+  private importedLabel(file: TFile) {
+    const cache = this.app.metadataCache.getFileCache(file);
+    const title = importedPageLabel(file.basename, cache?.frontmatter, cache?.headings?.find(h => h.level === 1)?.heading);
+    const aliases:unknown = cache?.frontmatter?.aliases;
+    // Only retain display strings. Don't keep the note or its full cache alive.
+    return {title, aliases:typeof aliases === 'string' ? [aliases] :
+      Array.isArray(aliases) ? aliases.filter((alias): alias is string => typeof alias === 'string') : undefined};
+  }
+
+  searchAliases(path: string): unknown {
+    const label = this.treeCache && this.importedLabels.get(path);
+    if (label) return label.aliases;
+    const file = this.app.vault.getFileByPath(path);
+    return file ? this.app.metadataCache.getFileCache(file)?.frontmatter?.aliases : undefined;
+  }
+
   tree(includeHidden = false) {
+    if (!this.settings.hiddenPaths.length) includeHidden = false;
     if (!includeHidden && this.treeCache) return this.treeCache;
     const settings = {...this.settings, sort: this.sort};
     if (includeHidden) settings.hiddenPaths = [];
+    else this.importedLabels.clear();
     const nodes = buildPageTree(this.app.vault.getRoot(), settings, {
       sources: root => this.sourceNames(root),
       page: path => {
+        if (includeHidden && this.treeCache && this.importedLabels.has(path)) return this.importedLabels.get(path)?.title;
         const file = this.app.vault.getAbstractFileByPath(path);
         if (!(file instanceof TFile)) return;
-        const cache = this.app.metadataCache.getFileCache(file), front = cache?.frontmatter;
-        return importedPageLabel(file.basename, front, cache?.headings?.find(h => h.level === 1)?.heading);
+        const label = this.importedLabel(file);
+        if (!includeHidden) this.importedLabels.set(path, label);
+        return label.title;
       },
     });
-    if (!includeHidden) this.treeCache = nodes;
+    if (!includeHidden) {this.treeCache = nodes; this.activityIndex = undefined;}
     return nodes;
   }
 
@@ -181,18 +228,32 @@ export class PageSidebar extends Component {
     };
     this.registerEvent(this.app.vault.on('create', file => changed(file.path)));
     this.registerEvent(this.app.vault.on('modify', file => {
-      if (file.name === 'schema.json' || this.sort === 'modified' && file instanceof TFile &&
-          (file.extension === 'md' || file.extension === 'base' || this.settings.showAttachments)) changed(file.path);
+      if (file.name === 'schema.json') changed(file.path);
+      else if (this.treeCache && this.sort === 'modified' && file instanceof TFile &&
+          (file.extension === 'md' || file.extension === 'base' || this.settings.showAttachments)) {
+        this.activityEdits.set(file.path,file.stat?.mtime ?? 0);
+        this.scheduleRefresh();
+      }
     }));
     this.registerEvent(this.app.metadataCache.on('changed', file => {
-      if (/(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(file.basename)) this.schedule();
+      // A body edit or a rollup refresh typically leaves the title unchanged.
+      const previous = this.treeCache && this.importedLabels.get(file.path);
+      if (previous) {
+        const label = this.importedLabel(file);
+        if (previous.title !== label.title) this.schedule();
+        else this.importedLabels.set(file.path, label);
+      }
       for (const view of this.views) view.refreshIndexIcons(file);
     }));
     this.registerEvent(this.app.metadataCache.on('resolved', () => {
       for (const view of this.views) view.refreshIndexIcons();
     }));
-    this.registerEvent(this.app.vault.on('delete', file => changed(file.path)));
+    this.registerEvent(this.app.vault.on('delete', file => {
+      if (file instanceof TFolder || file.path.endsWith('.base')) remapSidebarViews(this.app,file.path);
+      changed(file.path);
+    }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+      if (file instanceof TFolder || oldPath.endsWith('.base')) remapSidebarViews(this.app,oldPath,file.path);
       void this.update(state => remapPageSettings(state, oldPath, file.path));
       changed(oldPath); changed(file.path);
     }));
@@ -294,6 +355,19 @@ export class PageSidebar extends Component {
     const current = this.pendingSort ?? this.settings;
     const previous = current.sortBeforeRecent === 'name' ? 'name' : 'manual';
     return this.setSort(current.sort === 'modified' ? previous : 'modified');
+  }
+
+  async groupActivity(byDate: boolean) {
+    if (!this.isEnabled || this.sort !== 'modified' || byDate === this.byDate) return;
+    const pending = this.pendingActivity = {byDate};
+    this.refresh();
+    const saved = await this.update(state => {
+      if (pending !== this.pendingActivity || !!state.activityByDate === byDate) return null;
+      return {...state, activityByDate:byDate ? true : undefined};
+    },false);
+    if (pending !== this.pendingActivity) return;
+    this.pendingActivity = undefined;
+    if (!saved && !this.stopped) this.refresh();
   }
 
   async setSort(sort: PageSort) {
@@ -400,13 +474,39 @@ export class PageSidebar extends Component {
   }
   private schedule() {
     this.treeCache = undefined;
-    if (!this.timer) this.timer = window.setTimeout(() => {this.timer = 0; if (!this.stopped) this.refresh();}, 60);
+    this.activityEdits.clear();
+    this.rebuild = true;
+    this.scheduleRefresh();
+  }
+  private scheduleRefresh() {
+    if (this.timer || this.stopped) return;
+    this.timer = window.setTimeout(() => {
+      this.timer = 0;
+      if (this.stopped) return;
+      let change: ActivityChange | undefined;
+      if (this.treeCache && this.sort === 'modified' && this.activityEdits.size) {
+        this.activityIndex ??= new ActivityIndex(this.treeCache);
+        change = this.activityIndex.apply(this.activityEdits);
+      }
+      this.activityEdits.clear();
+      const rebuild = this.rebuild;
+      this.rebuild = false;
+      if (rebuild) this.refresh();
+      else if (change?.files.size) for (const view of this.views) view.refreshActivity(change);
+    }, 60);
   }
   failure(message: string, error: unknown) {
     console.error('[Nebula Focus] ' + message, error);
     new Notice(message + '：' + (error instanceof Error ? error.message : String(error)));
   }
-  onunload() {this.stopped = true; window.clearTimeout(this.timer); window.clearTimeout(this.startupTimer); this.views.clear(); this.suspended.clear(); this.nativeStates.clear();}
+  onunload() {
+    this.stopped = true;
+    this.watchCalendar();
+    window.clearTimeout(this.timer); window.clearTimeout(this.startupTimer);
+    this.views.clear(); this.suspended.clear(); this.nativeStates.clear();
+    this.treeCache = this.activityIndex = undefined;
+    this.activityEdits.clear(); this.importedLabels.clear();
+  }
 
   createPage(parent?: PageNode): Promise<void> {
     if (!this.isEnabled) return Promise.resolve();
@@ -417,64 +517,48 @@ export class PageSidebar extends Component {
     return this.creatingPage;
   }
 
+  private childDirectory(parent?: PageNode) {
+    return parent?.folderPath ?? (parent?.kind === 'page' ? parent.filePath?.replace(/\.md$/i, '') : undefined) ?? '';
+  }
+
   private async childFolder(parent?: PageNode) {
-    // A sibling folder note can gain children without moving its existing file.
-    const folderPath = parent?.folderPath ?? (parent?.kind === 'page' ? parent.filePath?.replace(/\.md$/i, '') : undefined) ?? '';
-    const existing = folderPath ? this.app.vault.getAbstractFileByPath(folderPath) : this.app.vault.getRoot();
+    if (parent?.kind === 'database') throw new Error('请从数据库视图新建记录');
+    // A standalone note can gain a sibling folder without moving its file.
+    const folderPath = this.childDirectory(parent);
+    const vault = this.app.vault;
+    const existing = folderPath ? vault.getAbstractFileByPath(folderPath) : vault.getRoot();
+    if (parent && (!folderPath || (parent.folderPath && !existing) ||
+        (parent.filePath && !vault.getFileByPath(parent.filePath)))) throw new Error('上级页面已变更，请重新打开');
     if (existing && !(existing instanceof TFolder)) throw new Error('这个位置已存在同名文件');
-    if (!existing) await this.app.vault.createFolder(folderPath);
+    if (!existing) await vault.createFolder(folderPath);
     return folderPath;
   }
 
-  promptCreate(kind: 'database' | 'folder', parent?: PageNode, calculated=false) {
-    if (this.stopped || (!this.isEnabled && !calculated)) return;
-    const modal = new Modal(this.app);
-    const label = kind === 'database' ? '数据库' : '文件夹';
-    modal.setTitle('新建' + label);
-    const input = modal.contentEl.createEl('input', {type:'text', attr:{'aria-label':label + '名称', placeholder:label + '名称'}});
-    let local:HTMLInputElement|undefined;
-    if (kind==='database' && this.createCalculatedBase) {
-      const option=modal.contentEl.createEl('label',{cls:'nf-auto-option'});
-      local=option.createEl('input',{type:'checkbox'});
-      local.checked=calculated;
-      option.createSpan({text:'带本地计算、看板、画廊、列表和动态'});
-      modal.contentEl.createEl('p',{cls:'setting-item-description',text:'勾选后可添加公式与汇总。新规则默认自动更新笔记属性，已有规则沿用原设置。'});
-    }
-    const status = modal.contentEl.createDiv({attr:{role:'status'}});
-    const actions = modal.contentEl.createDiv({cls:'modal-button-container'});
-    actions.createEl('button',{text:'取消'}).onclick = () => modal.close();
-    const save = actions.createEl('button',{text:'创建', cls:'mod-cta'});
-    const submit = async () => {
-      if (save.disabled) return;
-      const name = validPageName(input.value);
-      if (!name) {status.setText('请输入有效名称'); input.focus(); return;}
-      save.disabled = true;
-      try {
-        const folder = await this.childFolder(parent), path = folder ? folder + '/' + name : name;
-        const vault = this.app.vault;
-        if (vault.getAbstractFileByPath(path) || (kind === 'database' && vault.getAbstractFileByPath(path + '.base'))) throw Error('这个位置已存在同名项目');
-        const created = await vault.createFolder(path);
-        let database:TFile|undefined;
-        if (kind === 'database') {
-          try {
-            if (local?.checked && this.createCalculatedBase) database=await this.createCalculatedBase(path);
-            else await vault.create(path + '.base', JSON.stringify({filters:{and:['file.ext == "md"', 'file.folder == ' + JSON.stringify(path)]},
-              views:[{type:'table', name, order:['file.name'], nebulaRecords:{folder:path}}]}, null, 2) + '\n');
-          } catch (error) {
-            if (!created.children.length && vault.getAbstractFileByPath(path) === created) await this.app.fileManager.trashFile(created);
-            throw error;
-          }
-        }
+  promptCreate(kind: SidebarCreation, parent?: PageNode, calculated = false) {
+    const available = () => !this.stopped && (this.isEnabled || calculated);
+    if (!available()) return;
+    const directory = this.childDirectory(parent);
+    new SidebarCreateModal(this.app, {
+      kind, parentTitle:parent?.title, directory, calculated, available,
+      createCalculatedBase:this.createCalculatedBase,
+      ensureParent: () => this.childFolder(parent),
+      created: async (path, database, reveal) => {
         this.treeCache = undefined;
-        modal.close();
-        if (database) void this.app.workspace.getLeaf('tab').openFile(database);
-        if (folder) await this.update(state => ({...state,expanded:[...new Set([...state.expanded,folder])]}));
-        this.refresh();
-      } catch (error) {status.setText(error instanceof Error ? error.message : '创建失败'); save.disabled = false;}
-    };
-    save.onclick = () => {void submit();};
-    input.onkeydown = e => {if (e.key === 'Enter' && !e.isComposing) {e.preventDefault(); void submit();}};
-    modal.open(); input.focus();
+        if (this.stopped) return;
+        if (!reveal) {this.refresh(); return;}
+        this.revealCreated(directory);
+        if (database) await this.openCreated(database, '数据库');
+        else for (const view of this.views) view.showCreatedFolder(path);
+      },
+    }).open();
+  }
+
+  private revealCreated(folder: string) {
+    // A branch already shows its immediate children. Opening it in the
+    // independent full tree would silently change the user's saved layout.
+    if (folder && this.isEnabled && ![...this.views].some(view => view.currentDirectory === folder))
+      void this.disclose({id:folder, open:true});
+    else this.refresh();
   }
 
   private async createBlankPage(parent?: PageNode) {
@@ -491,20 +575,24 @@ export class PageSidebar extends Component {
     const file = await this.app.vault.create(path, '');
     this.treeCache = undefined;
     if (!this.isEnabled) return;
-    if (folderPath) await this.update(state => ({...state, expanded: [...new Set([...state.expanded, folderPath])]}));
-    this.refresh();
+    this.revealCreated(folderPath);
+    await this.openCreated(file, '页面');
+  }
+
+  private async openCreated(file: TFile, kind: '页面' | '数据库') {
     // Creation is complete even if opening fails; retain the file for recovery.
     try {
       let opened: WorkspaceLeaf | undefined;
       if (this.rightWorkspace) opened = await this.rightWorkspace.openFileInMain(file);
       else {opened = this.app.workspace.getLeaf(false); await opened.openFile(file);}
-      if (!opened) throw new Error('未能切换到新页面');
+      if (!opened) throw new Error('未能切换到新' + kind);
       if (!this.isEnabled) return;
       this.closeMobileDrawer();
+      if (kind === '数据库') return;
       // Focus is optional; the native view may already be changing again.
       try {this.focusNewPageTitle(opened);}
       catch (error) {console.error('[Nebula Focus] 新页面已打开，未能聚焦标题', error);}
-    } catch (error) {this.failure('页面已创建，但未能打开', error);}
+    } catch (error) {this.failure(kind + '已创建，但未能打开', error);}
   }
 
   private focusNewPageTitle(leaf: WorkspaceLeaf) {
@@ -524,6 +612,17 @@ export class PageSidebar extends Component {
 
 export class PageSidebarView extends ItemView {
   private activityButton!: HTMLButtonElement;
+  private activityLayout!: HTMLElement;
+  private activityDates!: HTMLButtonElement;
+  private activityTree!: HTMLButtonElement;
+  private collapsedDates = new Set<ActivityPeriod>();
+  private groups: ActivityGroup[] = [];
+  private shownLists = new Set<PageNode[]>();
+  private positions!: SidebarPositions;
+  private actionSheet?: SidebarActionSheet;
+  private viewPicker?: SidebarBaseViews;
+  private orderPicker?: SidebarOrderPicker;
+  private openSerial=0;
   private databaseButton!: HTMLButtonElement;
   private databaseCount!: HTMLSpanElement;
   private locateButton!: HTMLButtonElement;
@@ -533,17 +632,22 @@ export class PageSidebarView extends ItemView {
   private favoritesEl!: HTMLElement;
   private scrollEl!: HTMLElement;
   private liveEl!: HTMLElement;
+  private directory = new SidebarDirectory();
+  private directoryLabel!: HTMLElement;
+  private directoryButton!: HTMLButtonElement;
+  private createLabel!: HTMLElement;
+  private createIcon!: HTMLElement;
   private nodes: PageNode[] = [];
   private nodeIndex = new Map<string, PageNode>();
   private rows: PageNode[] = [];
   private rowElements = new Map<string, HTMLElement>();
+  private moving?: {rows: Map<string,HTMLElement>; times:Set<PageNode>};
   private viewport!: SidebarViewport;
   private tabStop?: string;
+  private typeahead = new SidebarTypeahead();
   private pageIcons = new Map<string, HTMLElement[]>();
-  private pointerDrag?: {pointerId: number; source: PageNode; row: HTMLElement; x: number; y: number; pinned: boolean;
-    active: boolean; target?: PageNode; after: boolean};
+  private drag!: SidebarDrag;
   private titleMotions = new Map<HTMLElement, {win: Window; timer: number; animation?: Animation}>();
-  private suppressClick = false;
   private transientExpanded = new Set<string>();
   private closed = false;
   private viewId = ++nextViewId;
@@ -553,6 +657,9 @@ export class PageSidebarView extends ItemView {
   private remindersLabel?: HTMLElement;
   private lastOpenedEntry?: {id: string; path: string; favorite: boolean};
   private activeEntry?: {id: string; favorite: boolean};
+  private activeParents = new Set<string>();
+  private releaseTouch?:()=>void;
+  private stopFitting?:()=>void;
   private mobileSettings?: {element: HTMLElement; marker: Comment};
   private mobileSettingsObserver?: MutationObserver;
   private highlightedPath?: string;
@@ -563,10 +670,18 @@ export class PageSidebarView extends ItemView {
   getDisplayText() {return '页面';}
   getIcon() {return 'panels-top-left';}
   get isReady() {return !this.closed && !!this.treeEl;}
+  get currentDirectory() {return this.directory.node?.folderPath;}
+
+  private contentMenu = (event: MouseEvent) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('.bui-page-row, .bui-page-favorite, .bui-pages-toolbar, .bui-pages-reminders')) return;
+    event.preventDefault(); this.options(event);
+  };
 
   async onOpen() {
     if (!this.sidebar.isEnabled) {this.closed = true; void this.sidebar.setEnabled(false); return;}
     this.restoreMobileSettings();
+    this.stopFitting?.();
     this.closed = false;
     this.contentEl.replaceChildren();
     this.contentEl.classList.add('bui-page-sidebar');
@@ -578,17 +693,12 @@ export class PageSidebarView extends ItemView {
     const actions = toolbar.createDiv({cls: 'bui-pages-header-actions'});
     this.activityButton = this.iconButton(actions, 'history', '活动视图，按最近更新排序', () => {
       void this.sidebar.toggleActivity();
-      this.scrollEl.scrollTop = 0;
       this.liveEl.textContent = pageSortLabels[this.sidebar.sort];
     });
     this.activityButton.classList.add('bui-pages-activity-button');
     this.iconButton(actions, 'search', '搜索页面', () => this.openSearch()).classList.add('bui-pages-search-button');
     toolbar.addEventListener('contextmenu', event => {event.preventDefault(); this.options(event);});
-    this.contentEl.addEventListener('contextmenu', event => {
-      const target = event.target as HTMLElement;
-      if (target.closest('.bui-page-row, .bui-page-favorite, .bui-pages-toolbar, .bui-pages-reminders')) return;
-      event.preventDefault(); this.options(event);
-    });
+    this.contentEl.addEventListener('contextmenu', this.contentMenu);
     const shortcuts = this.contentEl.createDiv({cls: 'bui-pages-shortcuts'});
     if (!Platform.isMobileApp) this.createButton(shortcuts);
     if (this.sidebar.assistant && Platform.isMobileApp) {
@@ -611,36 +721,76 @@ export class PageSidebarView extends ItemView {
       });
     }
     this.renderNavigator();
+    this.createActivityOptions();
     this.scrollEl = this.contentEl.createDiv({cls: 'bui-pages-scroll'});
+    if (Platform.isMobileApp) this.releaseTouch=guardTouchScrollClicks(this.scrollEl);
+    this.positions = new SidebarPositions(this.scrollEl,()=>this.viewport.revealed);
+    this.drag = new SidebarDrag(this.scrollEl, {
+      siblings:(source,pinned) => pinned ? this.favoriteNodes() : this.siblings(source),
+      move:(source,target,after,pinned) => this.move(source,target,after,pinned),
+      release:() => this.viewport.trim(),
+    });
     this.viewport = new SidebarViewport(this.scrollEl, node => node.id === this.tabStop ||
-      node.id === this.activeEntry?.id || node.id === this.pointerDrag?.source.id);
+      node.id === this.activeEntry?.id || node.id === this.drag.sourceId);
+    this.scrollEl.addEventListener('focusout', () => this.viewport.trim());
     this.favoritesEl = this.scrollEl.createDiv({cls: 'bui-pages-favorites'});
     this.treeEl = this.scrollEl.createDiv({cls: 'bui-pages-tree', attr: {role: 'tree'}});
+    let footer:HTMLElement|undefined;
     if (Platform.isMobileApp) {
-      const footer = this.contentEl.createDiv({cls: 'bui-pages-mobile-footer'});
+      footer = this.contentEl.createDiv({cls: 'bui-pages-mobile-footer'});
       const settings = footer.createDiv({cls: 'bui-pages-mobile-settings-slot'});
       this.createButton(footer);
       this.prepareMobileSettings(settings);
     }
+    this.stopFitting=fitSidebar({root:this.contentEl,tools:toolbar,shortcuts,path:this.navigator,
+      groups:this.activityLayout,list:this.scrollEl,footer});
     this.liveEl = this.contentEl.createDiv({cls: 'bui-pages-live', attr: {'aria-live': 'polite'}});
     this.sidebar.views.add(this);
     this.revealActive(this.currentPagePath());
   }
 
   async onClose() {
+    this.stopFitting?.(); this.stopFitting=undefined;
+    this.contentEl.removeEventListener('contextmenu', this.contentMenu);
+    this.drag?.dispose(); this.stopTitleMotions();
+    this.releaseTouch?.(); this.releaseTouch=undefined;
+    this.activeParents.clear();
     this.pageIcons.clear();
     this.viewport?.clear(true); this.rowElements.clear(); this.rows = [];
+    this.positions?.restore();
+    this.actionSheet?.close();
+    this.viewPicker?.close();
+    this.orderPicker?.close();
+    this.openSerial++;
     this.nodes = []; this.nodeIndex.clear(); this.tabStop = undefined;
-    this.cancelDrag(); this.stopTitleMotions();
+    this.groups = []; this.shownLists.clear();
+    this.typeahead.reset();
     this.restoreMobileSettings();
     this.searchModal?.close(); this.searchModal = undefined;
-    this.closed = true; this.sidebar.views.delete(this); this.contentEl.replaceChildren();
+    this.closed = true; this.sidebar.views.delete(this); this.sidebar.watchCalendar(); this.contentEl.replaceChildren();
   }
 
   private createButton(host: HTMLElement) {
     const create = host.createEl('button', {cls: 'bui-pages-create'});
-    setIcon(create.createSpan(), 'square-pen'); create.createSpan({text: '新建页面'});
-    create.addEventListener('click', event => {if (event.detail < 2) void this.sidebar.createPage();});
+    this.createIcon = create.createSpan({attr:{'aria-hidden':'true'}});
+    this.createLabel = create.createSpan({text:'新建页面'});
+    create.addEventListener('click', event => {
+      if (event.detail >= 2) return;
+      const parent = this.directory.node;
+      if (parent?.kind !== 'database') void this.sidebar.createPage(parent);
+      else if (parent.filePath) void this.newEntry(parent);
+      else this.openSearch({kind:'branch', id:parent.id, title:parent.title});
+    });
+  }
+
+  private canAddEntry(node:PageNode) {
+    return node.kind==='database' && node.filePath?.endsWith('.base') && !!this.sidebar.createEntry;
+  }
+  private async newEntry(node:PageNode) {
+    const path=node.filePath;
+    if (!path || this.closed || !this.app.vault.getFileByPath(path)) return;
+    if (this.canAddEntry(node) && await this.sidebar.createEntry?.(path)) return;
+    if (!this.closed && this.nodeIndex.get(path)?.filePath===path) await this.openNode(node);
   }
 
   private renderNavigator() {
@@ -648,11 +798,19 @@ export class PageSidebarView extends ItemView {
     this.nameWithoutTooltip(bar,'页面导航');
     const databases = this.databaseButton = bar.createEl('button',{cls:'bui-pages-databases',attr:{type:'button'}});
     setIcon(databases.createSpan(),'table-2');
-    databases.createSpan({text:'数据库'});
+    const caption=databases.createSpan();
+    caption.createSpan({text:'查找',cls:'bui-pages-find-prefix'});
+    caption.append('数据库');
     this.databaseCount = databases.createSpan({cls:'bui-pages-count'});
     setIcon(databases.createSpan(),'chevron-right');
     databases.addEventListener('click', () => this.openSearch({kind:'databases'}));
     bar.createSpan({cls:'bui-pages-nav-caption',text:'目录'});
+    const trail = bar.createDiv({cls:'bui-pages-trail'});
+    this.iconButton(trail,'chevron-left','返回上一层',() => this.leaveDirectory()).classList.add('bui-pages-back');
+    const title = this.directoryButton = trail.createEl('button',{cls:'bui-pages-branch',attr:{type:'button','aria-haspopup':Platform.isPhone?'dialog':'menu'}});
+    this.directoryLabel = title.createSpan();
+    setIcon(title.createSpan({attr:{'aria-hidden':'true'}}),'chevron-down');
+    title.onclick = event => this.directoryMenu(this.position(event));
     this.locateButton = this.iconButton(bar,'locate-fixed','定位当前页面', () => {
       const path = this.currentPagePath();
       const node = path && this.nodeIndex.get(path);
@@ -660,13 +818,35 @@ export class PageSidebarView extends ItemView {
     });
     this.locateButton.classList.add('bui-pages-locate');
     this.collapseButton = this.iconButton(bar,'list-collapse','全部收起', () => {
-      void this.sidebar.disclose({reset:true});
+      if (this.sidebar.byDate) {
+        this.collapsedDates = new Set(this.groups.map(group=>group.period));
+        this.render();
+      } else if (this.directory.node) {this.directory.resetExpanded(); this.render();}
+      else void this.sidebar.disclose({reset:true});
       this.scrollEl.scrollTop = 0;
     });
     this.collapseButton.classList.add('bui-pages-collapse');
     const options = this.iconButton(bar,'ellipsis','侧栏选项', event => this.options(this.position(event)));
     options.classList.add('bui-pages-options');
-    options.setAttribute('aria-haspopup','menu');
+    options.setAttribute('aria-haspopup',Platform.isPhone?'dialog':'menu');
+  }
+
+  private createActivityOptions() {
+    const options = this.activityLayout = this.contentEl.createDiv({cls:'bui-activity-layout',
+      attr:{role:'group','aria-label':'最近更新分组'}});
+    const add = (byDate:boolean) => {
+      const button = options.createEl('button',{attr:{type:'button'}});
+      setIcon(button.createSpan({attr:{'aria-hidden':'true'}}),byDate ? 'calendar-days' : 'folders');
+      button.createSpan({text:byDate ? '按日期' : '按目录'});
+      button.onclick = () => {
+        if (this.sidebar.byDate === byDate) return;
+        void this.sidebar.groupActivity(byDate);
+        this.liveEl.textContent = byDate ? '按文件更新时间分组' : '按目录显示最近更新';
+      };
+      return button;
+    };
+    this.activityTree = add(false);
+    this.activityDates = add(true);
   }
 
   private position(event: MouseEvent) {
@@ -674,30 +854,84 @@ export class PageSidebarView extends ItemView {
     return {clientX: box.left, clientY: box.bottom};
   }
 
+  private enterDirectory(node: PageNode) {
+    if (this.closed || !this.directory.enter(node)) return;
+    this.resetActivity();
+    this.render();
+    this.directoryButton.focus({preventScroll:true});
+    this.liveEl.textContent = '当前目录为' + this.directory.title + '，' + node.children.length + ' 项';
+  }
+
+  private leaveDirectory(all = false) {
+    const previous = this.directory.back(this.nodeIndex,all);
+    if (!previous) return;
+    this.resetActivity();
+    this.render();
+    const row = this.mounted(previous.id);
+    const frame=this.scrollEl.getBoundingClientRect(), rect=row?.getBoundingClientRect();
+    if (row && rect && (!frame.height || (rect.bottom>frame.top && rect.top<frame.bottom))) row.focus({preventScroll:true});
+    else (this.directory.node ? this.directoryButton : this.locateButton).focus({preventScroll:true});
+    this.liveEl.textContent = '已返回' + (this.directory.title || '全部目录');
+  }
+
+  private directoryMenu(at: Pick<MouseEvent,'clientX'|'clientY'>) {
+    const branch = this.directory.node;
+    if (!branch) return;
+    const menu=new SidebarMenu();
+    if (branch.filePath) menu.add(branch.kind==='database'?'打开数据库':'打开当前页面',
+      branch.kind==='database'?'table-2':'file-text',()=>this.openNode(branch));
+    if (this.canAddEntry(branch)) menu.add('新建条目','plus',()=>this.newEntry(branch),{quick:'新建条目'});
+    menu.add('返回全部目录','folders',()=>this.leaveDirectory(true));
+    for (const parent of pageParents(branch,this.nodeIndex).reverse()) {
+      menu.add(parent.title,'arrow-up-left',()=>this.enterDirectory(parent));
+    }
+    if (branch.kind !== 'database') this.creationMenu(menu,branch);
+    this.showActions(menu,at,branch);
+  }
+
+  showCreatedFolder(path: string) {
+    const node = this.nodeIndex.get(path);
+    if (node && !this.closed) this.locate(node);
+  }
+
+  private resetActivity() {
+    this.collapsedDates.clear();
+  }
+
   private locate(node: PageNode, expand = false) {
+    if (!this.directory.contains(node,this.nodeIndex)) {
+      this.directory.back(this.nodeIndex,true);
+      this.resetActivity();
+    }
+    if (this.sidebar.byDate) {
+      void this.sidebar.groupActivity(false);
+    }
     const parents = pageParents(node,this.nodeIndex);
     const section = sectionFor(parents[0] ?? node);
-    for (const parent of parents) this.transientExpanded.add(parent.id);
-    if (expand && node.children.length) this.transientExpanded.add(node.id);
+    for (const parent of parents) this.expandForNavigation(parent);
+    if (expand && node.children.length) this.expandForNavigation(node);
     if (node.filePath === this.currentPagePath() && node.filePath) {
       this.lastOpenedEntry = {path:node.filePath,id:node.id,favorite:false};
     }
-    if (!this.sidebar.sectionOpen(section)) void this.sidebar.disclose({section,open:true});
+    if (!this.directory.node && !this.sidebar.sectionOpen(section)) void this.sidebar.disclose({section,open:true});
     else this.render();
     const row = this.mounted(node.id);
     if (!row) return;
     this.showRow(row);
     row.focus({preventScroll:true});
+    row.classList.add('is-located');
+    row.addEventListener('blur',()=>row.classList.remove('is-located'),{once:true});
     this.liveEl.textContent = '已定位到 ' + pageLocation([...parents,node],false);
   }
 
-  private groupHeading(host: HTMLElement, key: PageSection, count: number) {
-    const open = this.sidebar.sectionOpen(key);
+  private groupHeading(host: HTMLElement, key: PageSection | ActivityPeriod, count: number) {
+    const outline = isOutlineGroup(key);
+    const open = outline ? this.sidebar.sectionOpen(key) : !this.collapsedDates.has(key);
     const heading = host.createDiv({cls:'bui-pages-section',attr:{role:'presentation'}});
     const button = heading.createEl('button',{cls:'bui-pages-section-toggle',
       attr:{type:'button', 'aria-expanded':String(open),'data-group':key}});
     setIcon(button.createSpan({attr:{'aria-hidden':'true'}}),'chevron-right');
-    const label = button.createSpan({text:sectionLabels[key]});
+    const label = button.createSpan({text:outline ? sectionLabels[key] : key});
     label.id = `bui-pages-group-${this.viewId}-${key}`;
     host.setAttribute('aria-labelledby',label.id);
     button.createSpan({cls:'bui-pages-count',text:String(count)});
@@ -707,8 +941,19 @@ export class PageSidebarView extends ItemView {
     list.hidden = !open;
     button.addEventListener('click',() => {
       const focused = button.ownerDocument.activeElement === button;
-      void this.sidebar.disclose({section:key,open:!open});
-      if (focused) this.scrollEl.querySelector<HTMLElement>(`[data-group="${key}"]`)?.focus({preventScroll:true});
+      if (outline) void this.sidebar.disclose({section:key,open:!open});
+      else {
+        if (open) this.collapsedDates.add(key);
+        else this.collapsedDates.delete(key);
+        this.render();
+      }
+      const header=this.scrollEl.querySelector<HTMLElement>(`[data-group="${key}"]`);
+      if (!header) return;
+      if (focused) header.focus({preventScroll:true});
+      if (!open) {
+        const children=header.parentElement?.nextElementSibling?.querySelectorAll<HTMLElement>('.bui-page-row, .bui-page-favorite');
+        this.viewport.disclose(header,children?.[0],children?.[1]);
+      }
     });
     return open ? list : undefined;
   }
@@ -739,6 +984,8 @@ export class PageSidebarView extends ItemView {
 
   captureNavigation(): PageNavigationState {
     return {query: '', scroll: this.scrollEl?.scrollTop ?? 0, expanded: [...this.transientExpanded],
+      places:this.positions?.snapshot(),
+      ...(this.directory.node ? {directory:this.directory.snapshot()} : {}),
       ...(this.mobileSearchQuery ? {mobileQuery: this.mobileSearchQuery} : {})};
   }
   restoreNavigation(state: PageNavigationState) {
@@ -746,8 +993,11 @@ export class PageSidebarView extends ItemView {
     // The old inline filter no longer has a visible field. Keep its query in
     // the unified finder, never as an invisible filter on the restored tree.
     this.transientExpanded = new Set(state.expanded);
+    this.directory.restore(state.directory ?? [], this.nodeIndex);
     this.mobileSearchQuery = state.mobileQuery ?? state.query;
-    this.render(); this.scrollEl.scrollTop = state.scroll;
+    this.positions.restore(state.places);
+    this.render();
+    if (!state.places) this.scrollEl.scrollTop = state.scroll;
   }
 
   private currentContentLeaf(): WorkspaceLeaf | undefined {
@@ -784,6 +1034,7 @@ export class PageSidebarView extends ItemView {
     this.nodes = nodes;
     const all = flattenPages(nodes);
     this.nodeIndex = indexSidebarNodes(all);
+    this.directory.resolve(this.nodeIndex);
     const databases = all.filter(node => node.kind === 'database' && node.filePath).length;
     this.databaseButton.hidden = !databases;
     this.databaseCount.textContent = String(databases);
@@ -798,9 +1049,12 @@ export class PageSidebarView extends ItemView {
     let render = this.syncTree();
     const node = path ? this.nodeIndex.get(path) : undefined;
     this.locateButton.disabled = !node;
-    if (node) for (const parent of pageParents(node,this.nodeIndex)) {
+    if (node && this.sidebar.byDate) {
+      if (this.directory.contains(node,this.nodeIndex) && this.collapsedDates.delete(activityPeriod(fileTime(node),new Date()))) render = true;
+    } else if (node && this.directory.contains(node,this.nodeIndex)) for (const parent of pageParents(node,this.nodeIndex)) {
+      if (this.directory.node && !this.directory.contains(parent,this.nodeIndex)) continue;
       if (!this.expanded(parent)) render = true;
-      this.transientExpanded.add(parent.id);
+      this.expandForNavigation(parent);
     }
     if (render) this.render();
     this.selectVisible(path);
@@ -820,6 +1074,7 @@ export class PageSidebarView extends ItemView {
     }
     row.tabIndex = 0;
     this.tabStop = row.dataset.id;
+    this.viewport.trim();
   }
 
   private revealSelection() {
@@ -831,22 +1086,15 @@ export class PageSidebarView extends ItemView {
   }
 
   private showRow(target: HTMLElement) {
-    // Do not move the editor, the outer drawer or another split while
-    // revealing a result. Adjust only this tree's scroll position.
-    const frame = this.scrollEl.getBoundingClientRect();
-    if (!frame.height) return;
-    const row = target.getBoundingClientRect();
     const footer = this.contentEl.querySelector('.bui-pages-mobile-footer')?.getBoundingClientRect();
-    const bottom = footer?.height ? Math.min(frame.bottom, footer.top) : frame.bottom;
-    if (row.top >= frame.top && row.bottom <= bottom) return;
-    const inset = Math.min(92, Math.max(0,(bottom - frame.top - row.height) / 3));
-    this.scrollEl.scrollTop += row.top - frame.top - inset;
+    this.viewport.show(target,footer?.height ? footer.top : undefined);
   }
 
   private selectVisible(path?: string) {
     const current = this.lastOpenedEntry?.path === path ? this.lastOpenedEntry : undefined;
     const pinned = [...this.favoritesEl.querySelectorAll<HTMLElement>('.bui-page-favorite')];
     const node = path ? this.nodeIndex.get(path) : undefined;
+    this.markParents(node);
     const visible = node && this.mounted(node.id);
     const inFavorites = !!node && (current?.favorite ?? true) && pinned.some(r => r.dataset.id === node.id);
     const id = inFavorites ? node.id : visible?.dataset.id;
@@ -869,25 +1117,99 @@ export class PageSidebarView extends ItemView {
       row.classList.toggle('is-active', selected);
       row.querySelector('button')?.setAttribute('aria-current', selected ? 'page' : 'false');
     }
+    this.viewport.trim();
   }
 
-  render() {
+  private markParents(node?:PageNode) {
+    const next=new Set(node && !this.sidebar.byDate ? pageParents(node,this.nodeIndex).map(parent=>parent.id) : []);
+    for (const id of this.activeParents) {
+      if (!next.has(id)) this.rowElements.get(id)?.classList.remove('has-active-child');
+    }
+    for (const id of next) {
+      if (!this.activeParents.has(id)) this.rowElements.get(id)?.classList.add('has-active-child');
+    }
+    this.activeParents=next;
+  }
+
+  refreshActivity(change: ActivityChange) {
+    if (this.closed || !this.sidebar.isEnabled) return;
+    const today = new Date();
+    const byDate = this.sidebar.byDate;
+    if (byDate) {
+      if (this.directory.node && ![...change.files].some(node=>this.directory.contains(node,this.nodeIndex))) return;
+      const next = activityGroups(this.directory.node?.children ?? this.nodes,today);
+      if (!sameActivity(this.groups,next)) {this.reorderActivity(change.files,next); return;}
+    } else if ([...change.moved].some(list=>this.shownLists.has(list))) {
+      this.reorderActivity(change.times);
+      return;
+    }
+    // When the edited row is still in its original position, preserve focus,
+    // scroll, pointer capture and the title animation. Never mount a spacer.
+    for (const node of byDate ? change.files : change.times) {
+      const row = this.rowElements.get(node.id);
+      if (row) this.renderTime(row,node,today,byDate);
+    }
+  }
+
+  updateCalendar() {
+    if (!this.isReady || !this.sidebar.isEnabled || this.sidebar.sort !== 'modified') return;
+    this.collapsedDates.clear();
+    this.render();
+  }
+
+  private reorderActivity(times: Set<PageNode>, groups?: ActivityGroup[]) {
+    // This path is used only when the existing PageNode objects have new
+    // timestamps. Keep their controls, handlers and focus, never a deleted
+    // or renamed row from a previous structural snapshot.
+    const anchor = this.viewport.anchor(this.rowElements,times);
+    this.moving = {rows:this.rowElements,times};
+    this.rowElements = new Map();
+    try {
+      this.render(groups);
+      if (anchor) {
+        const row = this.mounted(anchor.id);
+        if (row) this.scrollEl.scrollTop += row.getBoundingClientRect().top - anchor.top;
+      }
+    } finally {this.moving = undefined;}
+  }
+
+  render(updates?: ActivityGroup[]) {
     this.pageIcons.clear();
     if (this.closed || !this.treeEl || !this.sidebar.isEnabled) return;
-    this.cancelDrag(); this.stopTitleMotions();
+    this.sidebar.watchCalendar();
+    this.drag.cancel(); this.stopTitleMotions();
     this.activityButton.setAttribute('aria-pressed', String(this.sidebar.sort === 'modified'));
+    const byDate = this.sidebar.byDate;
+    this.syncTree();
+    const place = this.positions.switchTo(this.directory.node?.id,this.sidebar.sort,byDate);
+    this.activityLayout.hidden = this.sidebar.sort !== 'modified';
+    this.activityTree.setAttribute('aria-pressed',String(!byDate));
+    this.activityDates.setAttribute('aria-pressed',String(byDate));
+    this.treeEl.classList.toggle('is-by-date',byDate);
     if (this.remindersLabel) this.remindersLabel.textContent = this.sidebar.reminderName?.() || '提醒事项';
     const activeElement = this.contentEl.ownerDocument.activeElement as HTMLElement | null;
     const focused = activeElement?.closest<HTMLElement>('.bui-page-row');
     const focusId = focused && this.treeEl.contains(focused) ? focused.dataset.id : undefined;
     const scroll = this.scrollEl.scrollTop;
-    this.syncTree();
-    const visible = this.nodes;
-    const favorites = this.favoriteNodes();
+    const branch = this.directory.node;
+    this.navigator.classList.toggle('is-scoped',!!branch);
+    this.directoryLabel.textContent = this.directory.title || '';
+    this.directoryButton.setAttribute('aria-label',(this.directory.title || '目录') + '，打开目录菜单');
+    const database = branch?.kind === 'database';
+    const addEntry=database && this.canAddEntry(branch);
+    const action = addEntry?'新建条目':database ? (branch.filePath ? '打开数据库' : '搜索记录') : branch ? '新建子页面' : '新建页面';
+    if (this.createIcon.dataset.action !== action) {
+      this.createIcon.dataset.action = action;
+      setIcon(this.createIcon, addEntry?'plus':database ? (branch.filePath ? 'table-2' : 'search') : 'square-pen');
+      this.createLabel.textContent = action;
+    }
+    const visible = branch?.children ?? this.nodes;
+    const favorites = branch || byDate ? [] : this.favoriteNodes();
     const activePath = this.currentPagePath();
     const current = activePath && this.lastOpenedEntry?.path === activePath ? this.lastOpenedEntry : undefined;
     const pinnedActive = activePath && this.sidebar.sectionOpen('favorites') ? favorites.find(node => node.filePath === activePath) : undefined;
     const treeActive = activePath ? this.nodeIndex.get(activePath) : undefined;
+    this.markParents(treeActive);
     this.locateButton.disabled = !treeActive;
     const currentExists = current && (current.favorite ? pinnedActive : treeActive)?.id === current.id;
     // A pinned shortcut and its original row refer to one page. Only the
@@ -901,23 +1223,57 @@ export class PageSidebarView extends ItemView {
     } else this.favoritesEl.removeAttribute('aria-labelledby');
     this.viewport.clear();
     this.rowElements.clear(); this.tabStop = focusId;
-    this.treeEl.replaceChildren(); this.nameWithoutTooltip(this.treeEl, '页面'); this.rows = [];
-    for (const key of ['projects','databases','pages'] as const) {
+    this.treeEl.replaceChildren(); this.nameWithoutTooltip(this.treeEl, byDate ? '最近更新' : '页面'); this.rows = [];
+    this.shownLists.clear();
+    if (!byDate) {this.groups = []; this.shownLists.add(visible);}
+    if (byDate) {
+      const today = new Date();
+      const groups = this.groups = updates ?? activityGroups(visible,today);
+      for (const {period,items} of groups) {
+        const section = this.treeEl.createDiv({cls:'bui-pages-group',attr:{role:'group'}});
+        const list = this.groupHeading(section,period,items.length);
+        if (list) this.renderNodes(items,list,0,today);
+      }
+      if (!groups.length && visible.length) {
+        const empty = this.treeEl.createDiv({cls:'bui-pages-empty',text:'这里还没有可查看的文件'});
+        empty.createEl('button',{text:'返回目录',attr:{type:'button'}}).onclick = () => this.activityTree.click();
+      }
+    } else if (branch) this.renderNodes(visible, this.treeEl, 0);
+    else for (const key of ['projects','databases','pages'] as const) {
       const nodes = visible.filter(node => sectionFor(node) === key);
       if (!nodes.length) continue;
       const section = this.treeEl.createDiv({cls: 'bui-pages-group', attr: {role: 'group'}});
       const list = this.groupHeading(section,key,nodes.length);
       if (list) this.renderNodes(nodes, list, 0);
     }
-    this.collapseButton.disabled = !this.rows.some(node => node.children.length && this.expanded(node));
-    if (!visible.length) this.treeEl.createDiv({cls: 'bui-pages-empty', text: '从一个新页面开始'});
+    this.collapseButton.disabled = byDate ? !this.rows.length : !this.rows.some(node => node.children.length && this.expanded(node));
+    if (!visible.length && branch) {
+      const empty = this.treeEl.createDiv({cls:'bui-pages-empty',text:branch.kind === 'database' ? '这里还没有可见的记录' : '这个目录下还没有可见项目'});
+      if (branch.kind !== 'database')
+        empty.createEl('button',{text:'新建文件夹',attr:{type:'button'}}).onclick = () => this.sidebar.promptCreate('folder',branch);
+    } else if (!visible.length) {
+      const hidden = this.sidebar.settings.hiddenPaths.length;
+      const empty = this.treeEl.createDiv({cls: 'bui-pages-empty', text: hidden ? '当前没有可见项目' : '从一个新页面开始'});
+      if (hidden) empty.createEl('button',{text:'管理已隐藏的项目',attr:{type:'button'}}).onclick = () => this.manageHidden();
+    }
     const tabbable = this.mounted(focusId) ?? this.mounted(treeActive?.id) ?? this.mounted(this.rows[0]?.id);
     if (tabbable) this.setTabStop(tabbable);
     if (focusId) tabbable?.focus({preventScroll: true});
-    this.scrollEl.scrollTop = scroll;
+    if (place) {
+      const anchor=this.positions.apply(place,id=>this.mounted(id));
+      if (anchor) this.viewport.reveal(anchor);
+    } else this.scrollEl.scrollTop = scroll;
   }
 
-  private expanded(node: PageNode) {return this.sidebar.isExpanded(node.id,this.transientExpanded.has(node.id));}
+  private expandForNavigation(node: PageNode) {
+    if (this.directory.node) {
+      if (this.directory.contains(node,this.nodeIndex)) this.directory.setExpanded(node.id,true);
+    } else this.transientExpanded.add(node.id);
+  }
+
+  private expanded(node: PageNode) {
+    return this.directory.node ? this.directory.isExpanded(node.id) : this.sidebar.isExpanded(node.id,this.transientExpanded.has(node.id));
+  }
 
   confirmDisclosure(pending: Disclosure) {
     if (pending.reset) this.transientExpanded.clear();
@@ -925,12 +1281,15 @@ export class PageSidebarView extends ItemView {
   }
 
   private renderNodes(nodes: PageNode[], host: HTMLElement, depth: number, today = new Date()) {
-    const batch = nodes.length > 80 ? 32 : Math.max(1,nodes.length);
+    const byDate = this.sidebar.byDate;
+    if (!byDate && depth) this.shownLists.add(nodes);
+    const limit = byDate ? 24 : 80;
+    const batch = nodes.length > limit ? (byDate ? 20 : 32) : Math.max(1,nodes.length);
     for (let start = 0; start < nodes.length; start += batch) {
       const block = nodes.slice(start,start + batch);
       // Keep expanded subtrees in logical order. Consecutive leaves and
       // collapsed folders can be rendered in independent, measured blocks.
-      if (nodes.length <= 80 || block.some(node => node.children.length && this.expanded(node))) {
+      if (nodes.length <= limit || (!byDate && block.some(node => node.children.length && this.expanded(node)))) {
         block.forEach((node,i) => {
           this.rows.push(node);
           this.renderRow(node,host,depth,start+i,nodes.length,today);
@@ -939,7 +1298,7 @@ export class PageSidebarView extends ItemView {
         this.rows.push(...block);
         this.viewport.add(host,block,start,container => {
           block.forEach((node,i) => this.renderRow(node,container,depth,start+i,nodes.length,today));
-        },() => {for (const node of block) this.releaseRow(node);});
+        },() => {for (const node of block) this.releaseRow(node);},byDate && this.rows.length - block.length >= 20);
       }
     }
   }
@@ -958,16 +1317,41 @@ export class PageSidebarView extends ItemView {
 
   private renderRow(node: PageNode, host: HTMLElement, depth: number, index: number, total: number, today: Date) {
     const item = host.createDiv({cls: 'bui-page-item', attr: {role: 'none'}});
-    const row = item.createDiv({cls: 'bui-page-row', attr: {role: 'treeitem', 'aria-level': String(depth + 1),
-      'aria-posinset': String(index + 1), 'aria-setsize': String(total)}});
+    const reused = this.moving?.rows.get(node.id);
+    const row = reused ?? this.createRow(node,item,depth,today);
+    if (reused) {
+      item.append(row);
+      const icon = node.kind === 'page' && node.filePath && row.querySelector<HTMLElement>('.bui-page-icon');
+      if (icon && node.filePath) this.pageIcons.set(node.filePath,[...(this.pageIcons.get(node.filePath) ?? []),icon]);
+      if (this.moving?.times.has(node)) this.renderTime(row,node,today,this.sidebar.byDate);
+    }
+    row.setAttribute('aria-posinset',String(index + 1));
+    row.setAttribute('aria-setsize',String(total));
     this.rowElements.set(node.id,row);
     row.tabIndex = this.tabStop === node.id ? 0 : -1;
+    const isActive = this.activeEntry?.id === node.id && !this.activeEntry.favorite;
+    row.classList.toggle('has-active-child',this.activeParents.has(node.id));
+    row.classList.toggle('is-active', isActive); row.setAttribute('aria-selected', String(isActive));
+    if (row.getAttribute('aria-expanded') === 'true') {
+      const group = item.createDiv({cls: 'bui-page-children', attr: {role: 'group'}});
+      if (depth<3) {
+        group.classList.add('has-guide');
+        group.style.setProperty('--bui-guide-depth',String(depth));
+      }
+      // aria-owns associates the sibling group without nesting buttons in a treeitem's label.
+      group.id = `bui-pages-${this.viewId}-${this.rows.length}`;
+      row.setAttribute('aria-owns', group.id);
+      this.renderNodes(node.children, group, depth + 1, today);
+    }
+  }
+
+  private createRow(node: PageNode, item: HTMLElement, depth: number, today: Date) {
+    const row = item.createDiv({cls: 'bui-page-row', attr: {role: 'treeitem', 'aria-level': String(depth + 1)}});
     row.dataset.id = node.id;
     row.style.setProperty('--page-depth', String(depth));
-    row.setAttribute('aria-description', node.filePath ?? node.folderPath ?? node.title);
-    const isActive = this.activeEntry?.id === node.id && !this.activeEntry.favorite;
-    row.classList.toggle('is-active', isActive); row.setAttribute('aria-selected', String(isActive));
-    const hasChildren = node.children.length > 0;
+    if (!this.sidebar.byDate) row.setAttribute('aria-description',this.description(node));
+    const byDate = this.sidebar.byDate;
+    const hasChildren = !byDate && node.children.length > 0;
     const expanded = this.expanded(node);
     if (hasChildren) row.setAttribute('aria-expanded', String(expanded));
     if (hasChildren) {
@@ -977,34 +1361,70 @@ export class PageSidebarView extends ItemView {
       disclosure.addEventListener('click', event => {event.stopPropagation(); this.toggle(node);});
     }
     this.renderNodeIcon(row, node);
-    const title = this.renderTitle(row, node.title);
+    const label = byDate ? row.createSpan({cls:'bui-activity-entry'}) : row;
+    const title = this.renderTitle(label, node.title);
     row.setAttribute('aria-labelledby', title.id);
-    if (this.sidebar.sort === 'modified' && node.modifiedTime) {
-      const time = new Date(node.modifiedTime);
-      row.createEl('time', {cls: 'bui-page-updated', text: activityStamp(time, today), attr: {datetime: time.toISOString()}});
+    if (byDate) {
+      const parents = pageParents(node,this.nodeIndex);
+      const details = label.createSpan({cls:'bui-activity-summary'});
+      const {parent,ancestor} = activityLocation(parents);
+      const path = parent || (node.kind === 'database' ? '数据库' : '库的根目录');
+      const location = details.createSpan({cls:'bui-activity-location'});
+      if (ancestor) location.createSpan({cls:'bui-activity-ancestor',text:ancestor + ' › '});
+      location.createSpan({text:path});
+      details.dataset.location = pageLocation(parents,false) || path;
     }
+    if (this.sidebar.sort === 'modified') this.renderTime(row,node,today,byDate);
     const actions = row.createSpan({cls: 'bui-page-actions'});
     if (!Platform.isMobileApp) this.pinButton(actions, node, -1);
-    if (!Platform.isMobileApp && (node.kind === 'page' || node.kind === 'folder')) this.iconButton(actions, 'plus', '在 ' + node.title + ' 下新建页面', event => {
+    if (!Platform.isMobileApp && !byDate && (node.kind === 'page' || node.kind === 'folder')) this.iconButton(actions, 'plus', '在 ' + node.title + ' 下新建页面', event => {
       event.stopPropagation(); if (event.detail < 2) void this.sidebar.createPage(node);
     }, -1).classList.add('bui-page-add-child');
+    if (!Platform.isMobileApp && !byDate && this.canAddEntry(node)) this.iconButton(actions,'plus','在 '+node.title+' 中新建条目',event=>{
+      event.stopPropagation();if (event.detail<2) void this.newEntry(node);
+    },-1).classList.add('bui-page-add-child');
     this.moreActions(actions,node,false);
     row.addEventListener('click', event => {
-      if (this.suppressClick) {event.preventDefault(); return;}
+      if (this.drag.suppressClick) {event.preventDefault(); return;}
       void this.openNode(node);
     });
     row.addEventListener('auxclick', event => {if (event.button === 1) {event.preventDefault(); void this.openNode(node, true);}});
     row.addEventListener('contextmenu', event => {event.preventDefault(); this.nodeMenu(node, event);});
     row.addEventListener('keydown', event => this.keydown(event, node));
     row.addEventListener('focus', () => this.setTabStop(row));
-    if (this.sidebar.sort === 'manual') this.dragEvents(row, node);
-    if (hasChildren && expanded) {
-      const group = item.createDiv({cls: 'bui-page-children', attr: {role: 'group'}});
-      // aria-owns associates the sibling group without nesting buttons in a treeitem's label.
-      group.id = `bui-pages-${this.viewId}-${this.rows.length}`;
-      row.setAttribute('aria-owns', group.id);
-      this.renderNodes(node.children, group, depth + 1, today);
+    if (this.sidebar.sort === 'manual') this.drag.bind(row, node);
+    return row;
+  }
+
+  private renderTime(row: HTMLElement, node: PageNode, today: Date, byDate: boolean) {
+    const host = byDate ? row.querySelector<HTMLElement>('.bui-activity-summary') : row;
+    if (!host) return;
+    const stamp = byDate ? fileTime(node) : node.modifiedTime;
+    const time = stamp ? new Date(stamp) : null;
+    const existing = host.querySelector('time');
+    if (!time || !Number.isFinite(time.getTime())) {
+      existing?.remove();
+      if (byDate) row.setAttribute('aria-description',host.dataset.location ?? '');
+      return;
     }
+    const display = existing ?? host.createEl('time');
+    if (!existing) {
+      if (byDate) host.prepend(display);
+      else {
+        display.classList.add('bui-page-updated');
+        const actions = row.querySelector('.bui-page-actions');
+        if (actions) row.insertBefore(display,actions);
+      }
+    }
+    display.dateTime = time.toISOString();
+    display.textContent = activityStamp(time,today);
+    if (byDate) row.setAttribute('aria-description',activityStamp(time,today,true) + '，' + (host.dataset.location ?? ''));
+  }
+
+  private description(node: PageNode) {
+    const kind = {page:'页面',folder:'文件夹',database:'数据库',attachment:'附件',canvas:'白板'}[node.kind];
+    const location = pageLocation(pageParents(node,this.nodeIndex),false);
+    return location ? kind + '，' + location : kind;
   }
 
   private renderFavorite(host: HTMLElement, node: PageNode) {
@@ -1014,13 +1434,13 @@ export class PageSidebarView extends ItemView {
     row.classList.toggle('is-active', active); open.setAttribute('aria-current', active ? 'page' : 'false');
     this.renderNodeIcon(open, node);
     this.renderTitle(open, node.title);
-    open.setAttribute('aria-description', node.filePath ?? node.id);
+    open.setAttribute('aria-description',this.description(node));
     // Pointer capture belongs to the draggable row, so its click may target
     // the row rather than the inner button. Handle both without opening when
     // a separate pin action is pressed; keyboard button clicks bubble here.
     row.addEventListener('click', event => {
       const button = (event.target as HTMLElement).closest('button');
-      if ((button && button !== open) || this.suppressClick) return;
+      if ((button && button !== open) || this.drag.suppressClick) return;
       void this.openNode(node, false, undefined, true);
     });
     open.addEventListener('contextmenu', event => {event.preventDefault(); this.nodeMenu(node, event, true);});
@@ -1029,7 +1449,7 @@ export class PageSidebarView extends ItemView {
         event.preventDefault();
         const nodes = this.favoriteNodes(), index = nodes.findIndex(item => item.id === node.id);
         const target = nodes[index + (event.key === 'ArrowUp' ? -1 : 1)];
-        if (target) this.moveFavorite(node, target, event.key === 'ArrowDown');
+        if (target) this.move(node, target, event.key === 'ArrowDown',true);
       }
     });
     if (!Platform.isMobileApp) this.pinButton(row, node);
@@ -1038,7 +1458,7 @@ export class PageSidebarView extends ItemView {
       if ((event.target as HTMLElement).closest('.bui-page-favorite-open')) return;
       event.preventDefault(); this.nodeMenu(node, event, true);
     });
-    this.dragEvents(row, node, true);
+    this.drag.bind(row, node, true);
   }
 
   private renderTitle(host: HTMLElement, title: string) {
@@ -1080,25 +1500,6 @@ export class PageSidebarView extends ItemView {
         if (!node || seen.has(node.id)) return false;
         seen.add(node.id); return true;
       });
-  }
-
-  private moveFavorite(node: PageNode, target: PageNode, after: boolean) {
-    if (node.id === target.id) return;
-    void this.sidebar.update(state => {
-      const source = state.favorites.find(id => id === node.id || id === node.filePath);
-      if (!source) return state;
-      const favorites = state.favorites.filter(id => id !== node.id && id !== node.filePath);
-      const index = favorites.findIndex(id => id === target.id || id === target.filePath);
-      if (index < 0) return state;
-      favorites.splice(index + (after ? 1 : 0), 0, source);
-      return {...state, favorites};
-    }).then(saved => {
-      if (saved && !this.closed) {
-        this.liveEl.textContent = '已调整 ' + node.title + ' 的置顶顺序';
-        [...this.favoritesEl.querySelectorAll<HTMLElement>('.bui-page-favorite')]
-          .find(row => row.dataset.id === node.id)?.querySelector<HTMLButtonElement>('.bui-page-favorite-open')?.focus();
-      }
-    });
   }
 
   private renderNodeIcon(host: HTMLElement, node: PageNode) {
@@ -1148,7 +1549,7 @@ export class PageSidebarView extends ItemView {
       event.stopPropagation();
       this.nodeMenu(node,this.position(event),pinned);
     },pinned ? 0 : -1);
-    button.setAttribute('aria-haspopup','menu');
+    button.setAttribute('aria-haspopup',Platform.isPhone?'dialog':'menu');
     button.classList.add('bui-page-more');
   }
 
@@ -1168,27 +1569,61 @@ export class PageSidebarView extends ItemView {
   }
 
   private toggle(node: PageNode) {
-    void this.sidebar.disclose({id:node.id, open:!this.expanded(node)});
+    const open=!this.expanded(node);
+    if (this.directory.node) {
+      this.directory.setExpanded(node.id,open);
+      this.render();
+    } else void this.sidebar.disclose({id:node.id,open});
+    if (open) {
+      const parent=this.mounted(node.id);
+      if (parent) this.viewport.disclose(parent,this.mounted(node.children[0]?.id),this.mounted(node.children[1]?.id));
+    }
   }
 
-  private async openNode(node: PageNode, newTab = false, subpath?: string, favorite = false): Promise<boolean> {
+  private chooseLayout(node:PageNode) {
+    const file=node.filePath && this.app.vault.getFileByPath(node.filePath);
+    if (!file || file.extension!=='base') return;
+    const state=this.currentContentLeaf()?.getViewState?.().state;
+    const current=state?.file===file.path && typeof state.viewName==='string'?state.viewName:undefined;
+    this.viewPicker?.close();
+    this.viewPicker=new SidebarBaseViews(this.app,file,node.title,
+      ()=>!this.closed && this.sidebar.isEnabled && this.nodeIndex.get(node.id)?.filePath===file.path,
+      name=>this.openNode(node,false,undefined,false,name),current);
+    this.viewPicker.open();
+  }
+
+  private async openNode(node: PageNode, newTab = false, target?: PageJump, favorite = false, layout?:string): Promise<boolean> {
     if (!this.sidebar.isEnabled || this.closed) return false;
+    const serial=++this.openSerial;
     if (!node.filePath) {
       if (favorite) this.locate(node,true);
       else if (node.children.length) this.toggle(node);
-      else this.liveEl.textContent = '这个文件夹是空的';
+      else this.enterDirectory(node);
       return false;
     }
     const file = this.app.vault.getAbstractFileByPath(node.filePath);
     if (!(file instanceof TFile)) {this.sidebar.refresh(); return false;}
     try {
+      const preferred=!layout && file.extension==='base' ? preferredSidebarView(this.app,file) : undefined;
+      if (preferred) {
+        layout=await preferred;
+        if (serial!==this.openSerial || !this.sidebar.isEnabled || this.closed ||
+          this.app.vault.getFileByPath(node.filePath)!==file) return false;
+      }
       const controller = this.sidebar.rightWorkspace;
+      let destination:WorkspaceLeaf;
       if (controller && ['md', 'base'].includes(file.extension.toLowerCase())) {
-        const opened = await controller.openFileInMain(file, this.currentContentLeaf(), newTab);
+        const opened = await controller.openFileInMain(file, this.currentContentLeaf(), newTab,layout);
         if (!opened) return false;
-        this.contentLeaf = opened;
-        if (subpath) opened.setEphemeralState({subpath});
-      } else await this.app.workspace.getLeaf(newTab ? 'tab' : false).openFile(file, subpath ? {eState: {subpath}} : undefined);
+        destination=this.contentLeaf=opened;
+        if (target) opened.setEphemeralState(target);
+      } else {
+        destination=this.app.workspace.getLeaf(newTab ? 'tab' : false);
+        await destination.openFile(file,layout ? {state:{viewName:layout}} : target ? {eState: target} : undefined);
+      }
+      if (serial!==this.openSerial || !this.sidebar.isEnabled || this.closed) return false;
+      if (layout && destination.getViewState && destination.getViewState().state?.viewName!==layout)
+        new Notice('已打开数据库，请在视图菜单中选择「'+layout+'」');
       this.lastOpenedEntry = {id: node.id, path: file.path, favorite};
       // Navigation succeeded. Closing the drawer must not depend on the
       // host's visibility-based recent-leaf query catching up with the open.
@@ -1212,13 +1647,29 @@ export class PageSidebarView extends ItemView {
 
   private openSearch(scope?: SearchScope) {
     if (this.searchModal || !this.sidebar.isEnabled || this.closed) return;
+    const branch = this.directory.node;
+    if (!scope && branch) scope = {kind:'branch',id:branch.id,title:branch.title};
     this.searchModal = new SidebarSearchModal(this.app, {
       // Hidden paths are a sidebar presentation preference, not a search
       // restriction. Keep the tree's system/generated-folder exclusions.
       query: scope ? '' : this.mobileSearchQuery, scope,
       pages: scoped => flattenPages(this.sidebar.tree(!scoped)),
+      aliases: path => this.sidebar.searchAliases(path),
       recent: () => (this.app.workspace.getLastOpenFiles?.() ?? []).filter(path => this.nodeIndex.has(path)),
-      changed: value => {if (!scope) this.mobileSearchQuery = value;}, openPage: (node, subpath) => this.openNode(node, false, subpath),
+      changed: value => {if (!scope) this.mobileSearchQuery = value;},
+      openPage: (node, target, newTab) => this.openNode(node, newTab, target),
+      locateAction: (node,enter) => {
+        if (this.closed) return;
+        if (node.kind==='folder') {
+          const folder=this.nodeIndex.get(node.id);
+          if (folder?.kind!=='folder' || !folder.folderPath || !(this.app.vault.getAbstractFileByPath(folder.folderPath) instanceof TFolder)) return;
+          return ()=>enter?this.enterDirectory(folder):this.locate(folder);
+        }
+        if (!node.filePath) return;
+        const target=this.nodeIndex.get(node.filePath);
+        if (!target || target.filePath!==node.filePath || !this.app.vault.getFileByPath(node.filePath)) return;
+        return ()=>this.locate(target);
+      },
       closed: () => {this.searchModal = undefined;},
     });
     this.searchModal.open();
@@ -1239,43 +1690,121 @@ export class PageSidebarView extends ItemView {
     return group.filter(item => pageOrderGroup(item) === pageOrderGroup(node));
   }
 
-  private move(node: PageNode, target: PageNode, after: boolean) {
-    const order = reorderPages(this.siblings(node), node.id, target.id, after);
-    if (!order) return;
-    void this.sidebar.update(state => {
-      // Reorder only this visual group; retain hidden and other-group positions.
-      const all = node.parent === this.app.vault.getRoot().path ? this.nodes : this.nodeIndex.get(node.parent)?.children ?? [];
-      const previous = [...new Set([...(state.order[node.parent] ?? []).map(id =>
-        all.find(item => item.id === id || item.filePath === id)?.id ?? id), ...all.map(item => item.id)])];
-      let next = 0;
-      const complete = previous.map(id => order.includes(id) ? order[next++] : id);
-      return {...state, sort: 'manual', order: {...state.order, [node.parent]: complete}};
-    }).then(saved => {
-      if (saved && !this.closed) {this.liveEl.textContent = '已调整 ' + node.title + ' 的顺序'; this.mounted(node.id)?.focus();}
+  private focusOrder(node:PageNode,pinned:boolean) {
+    if (!pinned) {this.focusRow(node);return;}
+    [...this.favoritesEl.querySelectorAll<HTMLElement>('.bui-page-favorite')]
+      .find(row=>row.dataset.id===node.id)?.querySelector<HTMLButtonElement>('.bui-page-favorite-open')?.focus();
+  }
+
+  private pickOrder(node:PageNode,pinned:boolean) {
+    const items=pinned?this.favoriteNodes():this.siblings(node);
+    const index=items.findIndex(item=>item.id===node.id);
+    if (index<0 || items.length<2 || this.sidebar.byDate) return;
+    this.orderPicker?.close();
+    this.orderPicker=new SidebarOrderPicker(this.app,items,index,pinned,this.sidebar.sort==='manual',
+      (target,after)=>this.move(node,target,after,pinned,items));
+    this.orderPicker.open();
+  }
+
+  private move(node:PageNode,target:PageNode,after:boolean,pinned=false,expected?:PageNode[]) {
+    let undo:ReturnType<typeof undoSidebarOrder>|undefined;
+    void this.sidebar.update(state=>{
+      if (this.closed || !this.sidebar.isEnabled || this.sidebar.byDate) return null;
+      const items=pinned?this.favoriteNodes():this.siblings(node);
+      if (expected && (items.length!==expected.length || items.some((item,i)=>
+        item.id!==expected[i].id || item.filePath!==expected[i].filePath || item.title!==expected[i].title))) {
+        new Notice('列表已变化，请重新选择位置');return null;
+      }
+      let next:PageTreeSettings;
+      if (pinned) {
+        const favorites=reorderPins(state.favorites,node,target,after);
+        if (!favorites) return null;
+        next={...state,favorites};
+      } else {
+        const order=reorderPages(items,node.id,target.id,after);
+        if (!order) return null;
+        const all=node.parent===this.app.vault.getRoot().path ? this.nodes : this.nodeIndex.get(node.parent)?.children ?? [];
+        const previous=Object.hasOwn(state.order,node.parent)?state.order[node.parent]:[];
+        const complete=mergeSidebarOrder(all,previous,order);
+        next={...state,sort:'manual',order:{...state.order,[node.parent]:complete}};
+      }
+      undo=undoSidebarOrder(state,next,node.parent,pinned);
+      return next;
+    }).then(saved=>{
+      if (!saved || !undo || this.closed) return;
+      this.focusOrder(node,pinned);
+      const message='已调整「'+node.title+'」的'+(pinned?'置顶顺序':'顺序');
+      this.liveEl.textContent=message;
+      if (!expected) return;
+      const restore=undo;
+      sidebarUndoNotice(this.contentEl.ownerDocument,message,async()=>{
+        let restored=false;
+        const ok=await this.sidebar.update(state=>{
+          const next=restore(state);
+          restored=!!next;
+          if (!next) new Notice('顺序已再次改变，已保留最新顺序');
+          return next;
+        });
+        if (ok && restored && !this.closed) {
+          this.focusOrder(node,pinned);
+          this.liveEl.textContent='已恢复「'+node.title+'」的'+(pinned?'置顶顺序':'顺序');
+        }
+        return ok;
+      });
     });
   }
 
   private keydown(event: KeyboardEvent, node: PageNode) {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === 'Escape' && this.pointerDrag) {event.preventDefault(); this.cancelDrag(); return;}
+    if (event.target !== event.currentTarget || event.defaultPrevented || event.isComposing || event.key === 'Process') return;
+    if (event.key === 'Escape' && this.drag.sourceId) {event.preventDefault(); this.drag.cancel(); return;}
     const index = this.rows.indexOf(node);
+    if (index < 0) return;
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (plain && event.key === '/') {
+      event.preventDefault();
+      this.typeahead.reset();
+      this.openSearch();
+      return;
+    }
+    if (plain && event.key !== ' ' && Array.from(event.key).length === 1) {
+      const next = this.typeahead.next(this.rows,index,event.key,event.timeStamp);
+      if (next) {event.preventDefault(); this.focusRow(next);}
+      return;
+    }
+    if (!['Shift','Control','Meta','Alt'].includes(event.key)) this.typeahead.reset();
+    if (event.altKey && event.key === 'ArrowRight' && (node.children.length || node.folderPath)) {
+      event.preventDefault(); this.enterDirectory(node); return;
+    }
+    if (this.directory.node && ((event.altKey && event.key === 'ArrowLeft') || event.key === 'Escape')) {
+      event.preventDefault(); this.leaveDirectory(); return;
+    }
     if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
+      if (this.sidebar.byDate) return;
       const siblings = this.siblings(node), position = siblings.findIndex(item => item.id === node.id);
       const next = siblings[position + (event.key === 'ArrowUp' ? -1 : 1)];
       if (next) this.move(node, next, event.key === 'ArrowDown');
+    } else if (plain && (event.key === 'PageUp' || event.key === 'PageDown')) {
+      event.preventDefault();
+      const step = pageStep(this.scrollEl.clientHeight,(event.currentTarget as HTMLElement).offsetHeight);
+      this.focusRow(this.rows[Math.min(this.rows.length-1, Math.max(0,index + (event.key === 'PageUp' ? -step : step)))]);
     } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       const destination = event.key === 'Home' ? 0 : event.key === 'End' ? this.rows.length - 1 : index + (event.key === 'ArrowUp' ? -1 : 1);
-      this.mounted(this.rows[destination]?.id)?.focus();
+      this.focusRow(this.rows[destination]);
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      if (node.children.length && !this.expanded(node)) this.toggle(node);
-      else if (node.children.length) this.mounted(this.rows[index + 1]?.id)?.focus();
+      if (this.sidebar.byDate) this.locate(node);
+      else if (node.children.length && !this.expanded(node)) this.toggle(node);
+      else if (node.children.length) this.focusRow(this.rows[index + 1]);
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      if (node.children.length && this.expanded(node)) this.toggle(node);
-      else this.mounted(node.parent)?.focus();
+      if (this.sidebar.byDate) {
+        if (this.directory.node) this.leaveDirectory();
+        else this.activityDates.focus({preventScroll:true});
+      } else if (node.children.length && this.expanded(node)) this.toggle(node);
+      else if (this.directory.node?.id === node.parent) this.leaveDirectory();
+      else this.focusRow(this.nodeIndex.get(node.parent));
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault(); void this.openNode(node);
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -1285,113 +1814,170 @@ export class PageSidebarView extends ItemView {
     }
   }
 
-  private dragEvents(row: HTMLElement, node: PageNode, pinned = false) {
-    // Pointer capture avoids Electron's OS drag session swallowing local drops.
-    // Touch keeps ordinary scrolling; its menu offers the same ordering actions.
-    row.addEventListener('pointerdown', event => {
-      this.suppressClick = false;
-      const button = (event.target as HTMLElement).closest('button');
-      if (event.button !== 0 || event.pointerType === 'touch' || (button && !(pinned && button.classList.contains('bui-page-favorite-open')))) return;
-      this.cancelDrag(); row.focus({preventScroll: true});
-      this.pointerDrag = {pointerId: event.pointerId, source: node, row, x: event.clientX, y: event.clientY, pinned, active: false, after: false};
-      try {row.setPointerCapture?.(event.pointerId);} catch {this.pointerDrag = undefined;}
+  private focusRow(node?: PageNode) {
+    const row = this.mounted(node?.id);
+    if (!row) return;
+    row.focus({preventScroll:true});
+    this.showRow(row);
+  }
+
+  private restoreHidden(paths: readonly string[]) {
+    return this.sidebar.update(state => {
+      const hiddenPaths = state.hiddenPaths.filter(path => !paths.includes(path));
+      return hiddenPaths.length === state.hiddenPaths.length ? null : {...state,hiddenPaths};
     });
-    row.addEventListener('pointermove', event => this.pointerMove(event));
-    row.addEventListener('pointerup', event => {
-      const drag = this.pointerDrag;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      if (drag.active) {event.preventDefault(); event.stopPropagation(); this.pointerMove(event);}
-      this.cancelDrag();
-      if (drag.active && drag.target) {
-        if (drag.pinned) this.moveFavorite(drag.source, drag.target, drag.after);
-        else this.move(drag.source, drag.target, drag.after);
-      }
+  }
+
+  private async hideNode(node: PageNode) {
+    if (this.closed || !this.sidebar.isEnabled) return;
+    const paths = hiddenForNode(node);
+    let added: string[] = [];
+    const saved = await this.sidebar.update(state => {
+      added = paths.filter(path => !state.hiddenPaths.includes(path));
+      return added.length ? {...state, hiddenPaths:[...state.hiddenPaths,...added]} : null;
     });
-    row.addEventListener('pointercancel', () => this.cancelDrag());
-    row.addEventListener('lostpointercapture', () => this.cancelDrag());
+    if (saved && added.length && !this.closed)
+      hiddenNotice(this.contentEl.ownerDocument, node.title, added, paths => this.restoreHidden(paths));
   }
 
-  private pointerMove(event: PointerEvent) {
-    const drag = this.pointerDrag;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
-    drag.active = true; this.suppressClick = true; event.preventDefault();
-    drag.row.classList.add('is-dragging'); this.clearDrop(); drag.target = undefined;
-    const hit = this.contentEl.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(drag.pinned ? '.bui-page-favorite' : '.bui-page-row');
-    if (!hit || !(drag.pinned ? this.favoritesEl : this.treeEl).contains(hit)) return;
-    const target = (drag.pinned ? this.favoriteNodes() : this.siblings(drag.source)).find(node => node.id === hit.dataset.id && node.id !== drag.source.id);
-    if (!target) return;
-    const rect = hit.getBoundingClientRect();
-    drag.target = target; drag.after = event.clientY > rect.top + rect.height / 2;
-    hit.classList.add(drag.after ? 'drop-after' : 'drop-before');
-    const bounds = this.scrollEl.getBoundingClientRect();
-    if (event.clientY < bounds.top + 28) this.scrollEl.scrollTop -= 10;
-    else if (event.clientY > bounds.bottom - 28) this.scrollEl.scrollTop += 10;
+  private manageHidden() {
+    new HiddenItemsModal(this.app, () => ({
+      paths:this.sidebar.settings.hiddenPaths, nodes:this.sidebar.tree(true),
+    }), paths => this.restoreHidden(paths)).open();
   }
 
-  private cancelDrag() {
-    const drag = this.pointerDrag; this.pointerDrag = undefined;
-    drag?.row.classList.remove('is-dragging');
-    if (drag?.active) window.setTimeout(() => {this.suppressClick = false;}, 0);
-    if (drag?.row.hasPointerCapture?.(drag.pointerId)) drag.row.releasePointerCapture(drag.pointerId);
-    if (this.treeEl) this.clearDrop();
+  private showActions(menu:SidebarMenu, at:Pick<MouseEvent,'clientX'|'clientY'>,node?:PageNode,options=false) {
+    if (this.closed) return;
+    this.actionSheet?.close();
+    const trail=node ? pageLocation(pageParents(node,this.nodeIndex)) : '';
+    const kind=node?.kind==='database'?'数据库':node?.kind==='folder'?'文件夹':node?.kind==='attachment'?'附件':
+      node?.kind==='canvas'?'白板':'页面';
+    this.actionSheet=menu.show(this.app,at,{
+      title:options?'侧栏选项':node?.title || '更多操作',
+      icon:options?'folders':kind==='数据库'?'table-2':kind==='文件夹'?'folder':kind==='附件'?'paperclip':
+        kind==='白板'?'layout-dashboard':'file-text',
+      detail:options ? node?.kind==='database' ? node.title : '新建到 · '+(node?.title || '库的根目录') : [kind,trail].filter(Boolean).join(' · '),
+      valid:()=>{
+        if (this.closed || !this.sidebar.isEnabled) return false;
+        if (!node) return true;
+        const latest=this.nodeIndex.get(node.id);
+        return latest?.kind===node.kind && latest.filePath===node.filePath &&
+          (!node.filePath || !!this.app.vault.getFileByPath(node.filePath)) &&
+          (!node.folderPath || !!this.app.vault.getAbstractFileByPath(node.folderPath));
+      },
+      closed:()=>{this.actionSheet=undefined;},
+    });
   }
 
-  private clearDrop() {this.contentEl.querySelectorAll('.drop-before,.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));}
+  private async copyLink(node:PageNode) {
+    const file=node.filePath && this.app.vault.getFileByPath(node.filePath);
+    if (!file) return;
+    // Let Obsidian choose its configured link syntax and disambiguate names.
+    const label=node.title===file.basename ? undefined : node.title;
+    const link=this.app.fileManager.generateMarkdownLink(file,'',undefined,label);
+    new Notice(await copyText(this.contentEl.ownerDocument,link) ? '已复制内部链接' : '未能复制，请检查剪贴板权限');
+  }
 
   private nodeMenu(node: PageNode, event: Pick<MouseEvent,'clientX'|'clientY'>, pinned = false) {
-    const menu = new Menu().setUseNativeMenu(false);
-    if (node.filePath) menu.addItem(item => item.setTitle('在新标签页打开').setIcon('external-link').onClick(() => this.openNode(node, true)));
+    const menu=new SidebarMenu();
+    const entry=this.canAddEntry(node);
+    const database=node.kind==='database' && node.filePath?.endsWith('.base');
+    const parent=pageParents(node,this.nodeIndex).at(-1);
+    const owner=parent?.kind==='database' && parent.filePath?.endsWith('.base') ? parent : undefined;
+    if (entry) menu.add('新建条目','plus',()=>this.newEntry(node),{quick:'新建条目'});
+    if (database) menu.add('选择数据库视图','panels-top-left',()=>this.chooseLayout(node),{quick:'选择视图'});
+    if (owner) menu.add('打开所属数据库','table-2',async()=>{
+      const current=this.nodeIndex.get(node.id);
+      const actual=current && pageParents(current,this.nodeIndex).at(-1);
+      if (actual?.kind!=='database' || actual.filePath!==owner.filePath) {new Notice('所属数据库已变化，请重新选择');return;}
+      await this.openNode(actual);
+    },{quick:'进数据库'});
+    const favorite=this.sidebar.settings.favorites.some(id=>id===node.id || id===node.filePath);
+    const pin=favorite?'取消置顶':'置顶';
+    menu.add(pin,favorite?'pin-off':'pin',()=>this.favorite(node),{quick:pin});
+    if (node.filePath) menu.add('复制内部链接','link',()=>this.copyLink(node),{quick:database?'':'复制链接'});
+    if (node.folderPath || node.children.length)
+      menu.add('只看此目录','folder-open',()=>this.enterDirectory(node),{quick:entry||owner?'':'只看此处'});
+    if (node.children.length) menu.add('在此处搜索','search',()=>this.openSearch({kind:'branch',id:node.id,title:node.title}));
+    if (node.filePath) menu.add('在新标签页打开','external-link',()=>this.openNode(node,true));
     if (node.filePath && this.sidebar.rightWorkspace && !Platform.isMobileApp)
-      menu.addItem(item => item.setTitle('在右侧新标签页打开').setIcon('panel-right-open').onClick(() => this.openRight(node)));
-    if (node.children.length) menu.addItem(item => item.setTitle('在此处搜索').setIcon('search').onClick(() =>
-      this.openSearch({kind:'branch', id:node.id, title:node.title})));
-    if (pinned) menu.addItem(item => item.setTitle('在目录中定位').setIcon('locate-fixed').onClick(() => this.locate(node)));
-    const parents = pageParents(node,this.nodeIndex);
-    if (parents.length) menu.addItem(item => item.setTitle('返回上级目录').setIcon('arrow-up-left')
-      .onClick(() => this.locate(parents[parents.length - 1])));
-    const favorite = this.sidebar.settings.favorites.some(id => id === node.id || id === node.filePath);
-    menu.addItem(item => item.setTitle(favorite ? '取消置顶' : '置顶').setIcon('pin').onClick(() => this.favorite(node)));
-    if (node.kind === 'page' || node.kind === 'folder') this.creationMenu(menu, node);
-    if (node.kind === 'page' || node.kind === 'folder') menu.addItem(item => item.setTitle('新建子页面').setIcon('plus').onClick(() => this.sidebar.createPage(node)));
-    {
-      menu.addSeparator();
-      const siblings = pinned ? this.favoriteNodes() : this.siblings(node), index = siblings.findIndex(item => item.id === node.id);
-      const move = (target: PageNode, after: boolean) => pinned ? this.moveFavorite(node, target, after) : this.move(node, target, after);
-      menu.addItem(item => item.setTitle('上移').setIcon('arrow-up').setDisabled(index <= 0).onClick(() => move(siblings[index - 1], false)));
-      menu.addItem(item => item.setTitle('下移').setIcon('arrow-down').setDisabled(index >= siblings.length - 1).onClick(() => move(siblings[index + 1], true)));
+      menu.add('在右侧新标签页打开','panel-right-open',()=>this.openRight(node));
+    if (pinned || this.sidebar.byDate) menu.add('在目录中定位','locate-fixed',()=>this.locate(node));
+    if (parent) menu.add('返回上级目录','arrow-up-left',()=>{
+      if (this.directory.node===parent) this.leaveDirectory();
+      else this.locate(parent);
+    });
+    if (node.kind==='page' || node.kind==='folder') this.creationMenu(menu,node);
+    if (node.kind==='database' && node.filePath?.endsWith('.base') && this.sidebar.addDatabaseView)
+      menu.add('添加数据库视图','panels-top-left',()=>this.sidebar.addDatabaseView?.(node.filePath!));
+    if (!this.sidebar.byDate) {
+      const siblings=pinned?this.favoriteNodes():this.siblings(node);
+      const index=siblings.findIndex(item=>item.id===node.id);
+      const move=(after:boolean)=>{
+        // A collaborator or an import may have reordered the list while the
+        // menu was open. Resolve the adjacent row again at the time of use.
+        const items=pinned?this.favoriteNodes():this.siblings(node);
+        const i=items.findIndex(item=>item.id===node.id);
+        const target=items[i+(after?1:-1)];
+        if (i<0 || !target) return;
+        this.move(items[i],target,after,pinned);
+      };
+      if (index>=0 && siblings.length>1) {
+        menu.group('调整顺序',true);
+        menu.add('上移','arrow-up',()=>move(false),{disabled:index===0});
+        menu.add('下移','arrow-down',()=>move(true),{disabled:index===siblings.length-1});
+        if (siblings.length>2) {
+          menu.group();
+          menu.add('指定位置…','list-ordered',()=>this.pickOrder(node,pinned));
+        }
+      }
     }
-    if (this.sidebar.archives) {
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle('归档到外部…').setIcon('archive').onClick(() => this.sidebar.archives?.open(node)));
-    }
-    menu.showAtPosition({x: event.clientX, y: event.clientY});
+    menu.group();
+    if (hiddenForNode(node).length) menu.add('在侧栏中隐藏','eye-off',()=>this.hideNode(node));
+    if (this.sidebar.archives) menu.add('归档到外部…','archive',()=>this.sidebar.archives?.open(node));
+    this.showActions(menu,event,node);
   }
 
-  private creationMenu(menu: Menu, parent?: PageNode) {
-    menu.addItem(item => item.setTitle('新建数据库').setIcon('table-2').onClick(() => this.sidebar.promptCreate('database', parent)));
-    menu.addItem(item => item.setTitle('新建文件夹').setIcon('folder-plus').onClick(() => this.sidebar.promptCreate('folder', parent)));
+  private creationMenu(menu: SidebarMenu, parent?: PageNode, quick=false) {
+    menu.group('新建');
+    menu.add(parent?'新建子页面':'新建页面','plus',()=>this.sidebar.createPage(parent),{quick:quick?'页面':undefined});
+    menu.add('新建数据库','table-2',()=>this.sidebar.promptCreate('database',parent),{quick:quick?'数据库':undefined});
+    menu.add('新建文件夹','folder-plus',()=>this.sidebar.promptCreate('folder',parent),{quick:quick?'文件夹':undefined});
   }
 
   private options(event: Pick<MouseEvent,'clientX'|'clientY'>) {
-    const menu = new Menu().setUseNativeMenu(false);
-    this.creationMenu(menu);
-    menu.addItem(item => item.setTitle('新建页面').setIcon('plus').onClick(() => this.sidebar.createPage()));
-    menu.addSeparator();
-    menu.addItem(item => item.setTitle('手动排序（拖动或快捷键）').setIcon('grip-vertical').setChecked(this.sidebar.sort === 'manual')
-      .onClick(() => {void this.sidebar.setSort('manual');}));
-    menu.addItem(item => item.setTitle(pageSortLabels.name).setIcon('arrow-down-a-z').setChecked(this.sidebar.sort === 'name')
-      .onClick(() => {void this.sidebar.setSort('name');}));
-    menu.addItem(item => item.setTitle(pageSortLabels.modified).setIcon('history').setChecked(this.sidebar.sort === 'modified')
-      .onClick(() => {void this.sidebar.setSort('modified');}));
-    menu.addSeparator();
-    menu.addItem(item => item.setTitle('显示附件').setChecked(this.sidebar.settings.showAttachments)
-      .onClick(() => {void this.sidebar.update(state => ({...state, showAttachments: !state.showAttachments}));}));
-    menu.addItem(item => item.setTitle('打开原生文件列表').setIcon('folder-open').onClick(() => this.sidebar.openNative()));
-    if (this.sidebar.archives) {
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle('外部归档…').setIcon('archive-restore').onClick(() => this.sidebar.archives?.browse()));
+    const menu=new SidebarMenu();
+    const branch=this.directory.node;
+    if(this.contentEl.classList.contains('is-tiny-sidebar')) {
+      if(branch) {
+        menu.add('返回上一层','chevron-left',()=>this.leaveDirectory());
+        if (branch.filePath) menu.add(branch.kind==='database'?'打开数据库':'打开当前页面',
+          branch.kind==='database'?'table-2':'file-text',()=>this.openNode(branch));
+      } else if(!this.databaseButton.hidden) menu.add('查找数据库','table-2',()=>this.databaseButton.click());
+      menu.add('定位当前页面','locate-fixed',()=>this.locateButton.click(),{disabled:this.locateButton.disabled});
+      menu.add('全部收起','list-collapse',()=>this.collapseButton.click(),{disabled:this.collapseButton.disabled});
+      menu.group();
     }
-    menu.showAtPosition({x: event.clientX, y: event.clientY});
+    if (branch) menu.add('返回全部目录','folders',()=>this.leaveDirectory(true));
+    if (branch?.kind!=='database') this.creationMenu(menu,branch,true);
+    else if (this.canAddEntry(branch)) menu.add('新建条目','plus',()=>this.newEntry(branch),{quick:'新建条目'});
+    if (this.sidebar.sort==='modified' && this.scrollEl.contains(this.activityLayout)) {
+      menu.group('最近更新分组',true);
+      menu.add('按目录','folders',()=>this.sidebar.groupActivity(false),{checked:!this.sidebar.byDate});
+      menu.add('按日期','calendar-days',()=>this.sidebar.groupActivity(true),{checked:this.sidebar.byDate});
+    }
+    menu.group('排序方式');
+    menu.add('手动排序（拖动或快捷键）','grip-vertical',()=>this.sidebar.setSort('manual'),
+      {checked:this.sidebar.sort==='manual',compact:'手动排序'});
+    menu.add(pageSortLabels.name,'arrow-down-a-z',()=>this.sidebar.setSort('name'),{checked:this.sidebar.sort==='name'});
+    menu.add(pageSortLabels.modified,'history',()=>this.sidebar.setSort('modified'),{checked:this.sidebar.sort==='modified'});
+    menu.group();
+    menu.add('显示附件','paperclip',()=>this.sidebar.update(state=>({...state,showAttachments:!state.showAttachments})),
+      {checked:this.sidebar.settings.showAttachments});
+    if (this.sidebar.settings.hiddenPaths.length)
+      menu.add('已隐藏的项目','eye-off',()=>this.manageHidden());
+    menu.add('打开原生文件列表','folder-open',()=>this.sidebar.openNative());
+    if (this.sidebar.archives) menu.add('外部归档…','archive-restore',()=>this.sidebar.archives?.browse());
+    this.showActions(menu,event,branch,true);
   }
 }

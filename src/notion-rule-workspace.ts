@@ -50,7 +50,7 @@ export function resolveRuleLink(app: App, ref: string, row: RuleRow) {
   return app.vault.getFileByPath(file)?.path ?? app.metadataCache.getFirstLinkpathDest(link[1],row.key)?.path;
 }
 
-export async function loadRuleWorkspace(app: App, rules: TFile) {
+async function collectWorkspace(app:App,rules:TFile) {
   const sources = readSources(await app.vault.cachedRead(rules));
   const rows = new Map<string, RuleRow>();
   for (const file of ruleFiles(app, rules)) {
@@ -61,6 +61,21 @@ export async function loadRuleWorkspace(app: App, rules: TFile) {
   }
   const model = new NotionRuleModel(sources, [...rows.values()], (ref, row) => resolveRuleLink(app, ref, row), true);
   return {rows, model, sources};
+}
+
+// Multiple embeds often receive the same synchronous Bases update. Join
+// those reads for this turn only. A later metadata change must always get a
+// fresh graph, even if the previous rules file is still downloading.
+type WorkspaceRead=ReturnType<typeof collectWorkspace>;
+const reading=new WeakMap<TFile,{app:App;path:string;read:WorkspaceRead}>();
+export async function loadRuleWorkspace(app:App,rules:TFile) {
+  const active=reading.get(rules);
+  if (active && active.app===app && active.path===rules.path) return {...await active.read};
+  const request={app,path:rules.path,read:collectWorkspace(app,rules)};
+  reading.set(rules,request);
+  queueMicrotask(()=>{if (reading.get(rules)===request) reading.delete(rules);});
+  // Editors replace their top-level sources with a private draft.
+  return {...await request.read};
 }
 
 // Paths stored in a rules file are relative to its owner, even when that

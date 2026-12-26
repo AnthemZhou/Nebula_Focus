@@ -1,3 +1,4 @@
+import {fitMobileSheet} from './mobile-sheet';
 import {Modal,Notice,type App} from 'obsidian';
 import {isMap,isSeq,parseDocument} from 'yaml';
 import {addLocalProperty} from './notion-field-manager';
@@ -39,8 +40,10 @@ export function boardFieldPlan(text:string,settings:CardSettings,title:string,ke
 }
 
 export class BoardSetup extends Modal {
+  private releaseSheet?: () => void;
   constructor(app:App,private records:RecordService,private settings:CardSettings,private title:string) {super(app);}
   onOpen() {
+    this.releaseSheet = fitMobileSheet(this.contentEl);
     this.setTitle('新建分组属性');
     const {contentEl:host,settings,app}=this;
     host.addClass('nf-board-config');
@@ -77,5 +80,8 @@ export class BoardSetup extends Modal {
       } catch (e) {error.setText(e instanceof Error?e.message:'新建分组失败');create.disabled=field.disabled=stages.disabled=false;}
     };
   }
-  onClose() {this.contentEl.empty();}
+  onClose() {
+    this.releaseSheet?.();
+    this.contentEl.empty();
+  }
 }

@@ -1,18 +1,25 @@
+import {isImeKey} from './ime-key';
+import {SearchModes, type SearchMode} from './sidebar-search-modes';
+import {SearchChoices} from './sidebar-search-choices';
+import {bodyMatch, type BodyMatch} from './sidebar-excerpt';
+import {fitMobileSheet} from './mobile-sheet';
 import {App, Modal, Platform, TFile, TFolder, getAllTags, getFrontMatterInfo, normalizePath, setIcon} from 'obsidian';
 import type {PageNode} from './page-tree';
-import {SidebarCatalog, pageLocation, pageParents, readableName, type SearchScope} from './sidebar-catalog';
+import {SidebarCatalog, displayParents, pageLocation, pageParents, readableName, type SearchScope} from './sidebar-catalog';
 
+export type PageJump={line:number}|{subpath:string};
 interface SidebarSearchActions {
   query: string;
   scope?: SearchScope;
   pages(scoped: boolean): PageNode[];
+  aliases(path: string): unknown;
   recent?(): string[];
   changed(query: string): void;
-  openPage(node: PageNode, subpath?: string): Promise<boolean>;
+  openPage(node: PageNode, target?: PageJump, newTab?: boolean): Promise<boolean>;
+  locateAction?(node: PageNode, enter?:boolean): (()=>void) | undefined;
   closed(): void;
 }
 
-type SearchMode = '直接搜索' | '标签' | '书签' | '文件列表';
 interface SearchResults {
   key: string;
   element: HTMLElement;
@@ -20,12 +27,16 @@ interface SearchResults {
   retry: boolean;
   timer?: number;
   observers?: IntersectionObserver[];
+  pending?: HTMLElement;
+  scanning?: boolean;
+  startBody?: ()=>void;
 }
 const safePath = (path: string) => !path.split('/').some(part => part.startsWith('.')) && path !== 'Nebula Views' && !path.startsWith('Nebula Views/');
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /** All four modes stay inside this modal; the caller's sidebar is never replaced. */
 export class SidebarSearchModal extends Modal {
+  private releaseSheet?: () => void;
   private input!: HTMLInputElement;
   private clearInput?: HTMLButtonElement;
   private results!: HTMLElement;
@@ -33,8 +44,9 @@ export class SidebarSearchModal extends Modal {
   private choosing = false;
   private stopped = false;
   private opening = false;
+  private choices!: SearchChoices;
   private mode: SearchMode = '直接搜索';
-  private modes = new Map<SearchMode, HTMLButtonElement>();
+  private modes!: SearchModes;
   private folder = '';
   private tag?: string;
   private tagIndex?: {tags: Map<string, Set<PageNode>>; pending: number};
@@ -47,7 +59,6 @@ export class SidebarSearchModal extends Modal {
   private sourceListeners: (() => void)[] = [];
   private publishedQuery = '';
   private renderedKey?: string;
-  private cancelResultTouch?: () => void;
   private dismissOutside = (event: PointerEvent) => {
     const target = event.target as HTMLElement | null;
     if (!this.stopped && (target === this.containerEl || target?.classList?.contains('modal-bg'))) this.close();
@@ -57,6 +68,7 @@ export class SidebarSearchModal extends Modal {
     this.searchScope = actions.scope;
   }
   onOpen() {
+    this.releaseSheet = fitMobileSheet(this.contentEl, 'search');
     this.stopped = false;
     this.setTitle('搜索');
     this.modalEl.classList.add('bui-sidebar-search-modal');
@@ -71,7 +83,7 @@ export class SidebarSearchModal extends Modal {
     this.input.value = this.actions.query;
     this.publishedQuery = this.input.value;
     this.renderedKey = undefined;
-    const changed = () => {this.cacheDirty = true; this.catalog = undefined; this.tagIndex = undefined;};
+    const changed = () => this.invalidate();
     for (const ref of [this.app.vault.on('create', changed), this.app.vault.on('modify', changed),
       this.app.vault.on('delete', changed), this.app.vault.on('rename', changed)]) {
       this.sourceListeners.push(() => this.app.vault.offref(ref));
@@ -83,43 +95,26 @@ export class SidebarSearchModal extends Modal {
       setIcon(this.clearInput, 'circle-x');
       this.clearInput.addEventListener('pointerdown', event => event.preventDefault());
       this.clearInput.addEventListener('click', () => {
-        this.composing = false; this.input.value = ''; this.update(); this.input.focus();
+        this.modes.close(); this.composing = false; this.input.value = ''; this.update(); this.input.focus();
       });
       const close = header.createEl('button', {cls: 'bui-sidebar-search-close', attr: {'aria-label': '关闭搜索', type: 'button'}});
       setIcon(close, 'x');
       close.addEventListener('click', event => {event.stopPropagation(); this.close();});
     }
     this.results = this.contentEl.createDiv({cls: 'bui-sidebar-search-results', attr: {role: 'region', 'aria-label': '搜索结果'}});
-    this.results.addEventListener('scroll', () => this.cancelResultTouch?.(), {capture: true, passive: true});
-    const modes = this.contentEl.createDiv({cls: 'bui-sidebar-search-modes', attr: {role: 'group', 'aria-label': '搜索范围'}});
-    for (const mode of ['直接搜索', '标签', '书签', '文件列表'] as const) {
-      const button = modes.createEl('button', {attr: {type: 'button','aria-pressed': String(mode === this.mode)}});
-      // Hide only the redundant word in a narrow drawer. Keep the same
-      // accessible name when the user changes text size or rotates the device.
-      if (mode === '直接搜索' || mode === '文件列表') {
-        const prefix = mode === '直接搜索';
-        button.setAttribute('aria-label',mode);
-        if (!prefix) button.append('文件');
-        button.createSpan({cls:'bui-search-optional',text:prefix ? '直接' : '列表'});
-        if (prefix) button.append('搜索');
-      } else button.append(mode);
-      this.modes.set(mode, button);
-      // A category changes the results, not the input's focus. In particular,
-      // do not focus the input afterwards: a dismissed keyboard must stay so.
-      button.addEventListener('pointerdown', event => {if (event.button === 0) event.preventDefault();});
-      button.addEventListener('mousedown', event => {if (event.button === 0) event.preventDefault();});
-      button.addEventListener('click', () => {
-        if (this.stopped) return;
-        this.composing = false; this.mode = mode;
-        // Retry unavailable sources, but a normal category tap reuses results.
-        const key = this.resultsKey(), previous = this.cachedResults.get(key);
-        if (previous?.retry) {this.discardResults(previous); this.renderedKey = undefined;}
-        this.update();
-      });
-    }
+    this.choices=new SearchChoices(this.input,this.results,()=>this.close(),()=>this.stopped);
+    this.results.addEventListener('scroll', () => this.choices.cancel(), {capture: true, passive: true});
+    this.modes = new SearchModes(header,this.input,mode=>{
+      if (this.stopped) return;
+      this.composing = false; this.mode = mode;
+      // Retry unavailable sources, but a normal category tap reuses results.
+      const key = this.resultsKey(), previous = this.cachedResults.get(key);
+      if (previous?.retry) {this.discardResults(previous); this.renderedKey = undefined;}
+      this.update();
+    });
     // Match visual and keyboard order on phones: categories, results, then the
     // search field immediately above the software keyboard. Desktop stays put.
-    if (Platform.isPhone) this.contentEl.replaceChildren(modes, this.results, header);
+    if (Platform.isPhone) this.contentEl.replaceChildren(this.modes.element, this.results, header);
     this.input.addEventListener('compositionstart', () => {this.composing = true;});
     this.input.addEventListener('compositionend', () => {this.composing = false; this.update(!this.choosing);});
     this.input.addEventListener('input', () => {if (!this.composing) this.update(!this.choosing);});
@@ -145,7 +140,7 @@ export class SidebarSearchModal extends Modal {
       this.update(!this.choosing && !button);
     });
     const finishChoice = () => {
-      this.cancelResultTouch?.(); this.cancelResultTouch = undefined;
+      this.choices?.cancel();
       this.choosing = false;
       if (!this.stopped && !this.composing) this.update();
     };
@@ -153,32 +148,13 @@ export class SidebarSearchModal extends Modal {
     this.contentEl.addEventListener('pointercancel', finishChoice);
     this.contentEl.addEventListener('touchcancel', finishChoice);
     this.contentEl.addEventListener('keydown', event => {
-      if (this.composing || event.isComposing) {
+      if (this.composing || isImeKey(event)) {
         if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
         return;
       }
-      this.navigateResults(event);
+      if (!this.modes.handle(event)) this.choices.navigate(event);
     });
     this.render(); this.input.focus();
-  }
-  private navigateResults(event: KeyboardEvent) {
-    if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); this.close(); return;}
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const target = event.target as HTMLElement;
-    if (target === this.input && event.key === 'Enter') {
-      event.preventDefault();
-      this.results.querySelector<HTMLButtonElement>('button.bui-sidebar-search-result')?.click();
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    if (target === this.input ? ['Home', 'End'].includes(event.key) : !this.results.contains(target)) return;
-    const items = [...this.results.querySelectorAll<HTMLElement>('.bui-sidebar-search-result, .bui-sidebar-search-more')];
-    if (!items.length) return;
-    const current = items.indexOf(target);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-      : event.key === 'ArrowUp' ? (current < 0 ? items.length - 1 : current - 1) : current + 1;
-    event.preventDefault(); event.stopPropagation();
-    (items[next] ?? this.input).focus();
   }
   private update(render = true) {
     if (this.input.value !== this.publishedQuery) {
@@ -194,6 +170,29 @@ export class SidebarSearchModal extends Modal {
   }
   private get pane() {return this.activeResults!.element;}
   private isLive(entry: SearchResults) {return !this.stopped && !this.cacheDirty && this.cachedResults.get(entry.key) === entry;}
+  /** A vault event also invalidates in-flight reads. Replace their controls
+   * in place, without rebuilding the list beneath a finger or starting
+   * another cloud-backed scan for each file in a sync batch. */
+  private invalidate() {
+    if (this.stopped || this.cacheDirty) return;
+    this.cacheDirty=true;
+    this.catalog=undefined;
+    this.tagIndex=undefined;
+    const entry=this.activeResults;
+    const status=entry?.pending;
+    if (!entry || !status || !entry.element.contains(status)) return;
+    const resume=!!entry.scanning;
+    status.replaceChildren();
+    status.classList.add('bui-search-body-controls');
+    const button=status.createEl('button',{cls:'bui-search-refresh',attr:{type:'button'},
+      text:'内容有变化 · '+(resume?'重新查找正文':'刷新结果')});
+    button.addEventListener('click',()=>{
+      if (this.stopped || this.activeResults!==entry || this.composing) return;
+      this.render();
+      const fresh=this.activeResults;
+      if (resume && fresh && fresh!==entry && fresh.key===entry.key) fresh.startBody?.();
+    });
+  }
   private discardResults(entry: SearchResults) {
     if (entry.timer !== undefined) this.contentEl.ownerDocument.defaultView?.clearTimeout(entry.timer);
     for (const observer of entry.observers ?? []) observer.disconnect();
@@ -204,10 +203,7 @@ export class SidebarSearchModal extends Modal {
     // changes or across modal sessions. Sidebar-hidden notes remain searchable.
     return this.catalog ??= new SidebarCatalog(
       this.actions.pages(!!this.searchScope).filter(node => this.safePath(node.id) && (!node.filePath || this.safePath(node.filePath))),
-      node => {
-        const file = node.filePath && this.app.vault.getFileByPath(node.filePath);
-        return file ? this.app.metadataCache.getFileCache(file)?.frontmatter?.aliases : undefined;
-      });
+      node => node.filePath && this.actions.aliases(node.filePath));
   }
   private clearResults() {
     for (const entry of this.cachedResults.values()) this.discardResults(entry);
@@ -226,7 +222,7 @@ export class SidebarSearchModal extends Modal {
     if (key === this.renderedKey) return;
     this.renderedKey = key;
     if (this.activeResults) this.activeResults.scrollTop = this.results.scrollTop;
-    for (const [mode, button] of this.modes) button.setAttribute('aria-pressed', String(mode === this.mode));
+    this.modes.update(this.mode);
     const direct = this.searchScope?.kind === 'databases' ? '搜索数据库' : this.searchScope ? '搜索当前目录' : '搜索页面或正文';
     const prompt = {'直接搜索': direct, '标签': '搜索标签', '书签': '搜索书签', '文件列表': '搜索文件'}[this.mode];
     this.input.placeholder = `${prompt}…`; this.input.setAttribute('aria-label', prompt);
@@ -251,7 +247,9 @@ export class SidebarSearchModal extends Modal {
 
   private renderDirect(query: string, entry: SearchResults) {
     const catalog = this.searchCatalog();
-    const {recent, matches, remaining} = catalog.find(query, {scope: this.searchScope, recent: query || this.searchScope ? [] : this.actions.recent?.()});
+    const {recent, matches, remaining} = catalog.find(query, {scope: this.searchScope,
+      includeFolder:node=>!!this.actions.locateAction?.(node,true),
+      recent: query || this.searchScope ? [] : this.actions.recent?.()});
     const onlyBases = this.searchScope?.kind === 'databases';
     if (this.searchScope) {
       const label = this.searchScope.kind === 'branch' ? this.searchScope.title : '数据库';
@@ -269,7 +267,8 @@ export class SidebarSearchModal extends Modal {
       for (const node of recent) this.pageButton(list,node,'recent');
     }
     const section = this.pane.createEl('section', {cls: 'bui-sidebar-search-section'});
-    const label = onlyBases ? '数据库' : matches.some(node => node.kind === 'database') ? '页面和数据库' : recent.length ? '其他页面' : '页面';
+    const label = onlyBases ? '数据库' : matches.some(node => node.kind === 'folder') ? '匹配项目' :
+      matches.some(node => node.kind === 'database') ? '页面和数据库' : recent.length ? '其他页面' : '页面';
     const heading = section.createDiv({cls:'bui-search-match-header'});
     if (onlyBases) section.setAttribute('aria-label',label);
     else heading.createEl('h3', {text: `${label} · ${matches.length}`});
@@ -278,7 +277,7 @@ export class SidebarSearchModal extends Modal {
       setIcon(databases.createSpan(),'table-2');
       databases.createSpan({text: `数据库 ${catalog.databases.length}`});
       setIcon(databases.createSpan(),'chevron-right');
-      databases.addEventListener('click', () => {this.searchScope = {kind:'databases'}; this.render();});
+      databases.addEventListener('click', () => {this.searchScope = {kind:'databases'}; this.catalog=undefined;this.render();});
     }
     this.pageResults(entry, section, matches, node => this.pageButton(section, node, 'tree'));
     if (!query || onlyBases || !remaining.length) {
@@ -287,7 +286,10 @@ export class SidebarSearchModal extends Modal {
       else if (!matches.length && recent.length) section.remove();
       return;
     }
-    this.offerBodySearch(remaining, query, entry, matches.length, heading);
+    // Leave the first matching title above the keyboard. Keep the optional
+    // full-text action within reach even when there are many title matches.
+    const afterMatches=Platform.isPhone && matches.length>0 && matches.length<=3;
+    this.offerBodySearch(remaining, query, entry, matches.length, afterMatches?section:heading);
   }
   // Avoid creating thousands of buttons before the user can type. A real
   // button keeps all matches accessible with a keyboard or without observers.
@@ -303,7 +305,10 @@ export class SidebarSearchModal extends Modal {
       append(focused);
     };
     const append = (focus = false) => {
-      const end = Math.min(cursor + 60, items.length);
+      // Input and Chinese IME updates replace this first batch frequently.
+      // On phones paint just beyond a screen, then prefetch more on approach.
+      const count = Observer ? (Platform.isPhone ? 26 : 36) : 60;
+      const end = Math.min(cursor + count, items.length);
       let first: HTMLButtonElement | undefined;
       while (cursor < end) {
         const row = create(items[cursor++]);
@@ -324,67 +329,42 @@ export class SidebarSearchModal extends Modal {
     append();
   }
   private note(text: string, host = this.pane) {return host.createEl('p', {cls: 'bui-sidebar-search-note', text});}
-  private pageButton(host: HTMLElement, node: PageNode, layout: 'tree' | 'recent' | 'flat', detail?: string, subpath?: string) {
+  private pageButton(host: HTMLElement, node: PageNode, layout: 'tree' | 'recent' | 'flat', detail?: string, target?: PageJump) {
     // Direct/tag search is a flattened page tree; preserve its ancestry.
     // File browsing already shows one folder, and bookmarks have their own groups.
     const hierarchy = layout === 'tree' && !this.input.value.trim() && !this.searchScope && !detail;
     const parents = layout !== 'flat' ? pageParents(node, this.searchCatalog().index) : [];
     const depth = hierarchy ? Math.min(2, parents.length) : layout === 'tree' && detail ? Math.min(1, parents.length) : 0;
-    const isDatabase = node.kind === 'database';
-    const title = readableName(node.title, isDatabase ? '未命名数据库' : '未命名页面');
-    const location = pageLocation(parents);
-    const path = location || (isDatabase ? '数据库' : '顶层页面');
-    const button = this.choice(host, title, detail ?? path, () => {void this.openPage(node, subpath);}, isDatabase ? 'table-2' : undefined, depth);
+    const isDatabase = node.kind === 'database',folder=node.kind==='folder';
+    const title = readableName(node.title, isDatabase ? '未命名数据库' : folder ? '未命名文件夹' : '未命名页面');
+    const location = pageLocation(displayParents(parents));
+    const path = folder ? [location,'进入目录'].filter(Boolean).join(' › ') : location || (isDatabase ? '数据库' : '顶层页面');
+    const row=host.createDiv({cls:'bui-search-hit'});
+    const icon=folder?'folder':isDatabase?'table-2':node.kind==='page' && !hierarchy?'file-text':undefined;
+    const navigate=(enter=false)=>{
+      if (this.opening || this.stopped) return;
+      const action=this.actions.locateAction?.(node,enter);
+      if (!action) {this.cacheDirty=true;this.render();return;}
+      this.close();
+      action();
+    };
+    const button = this.choices.choice(row, title, detail ?? path,
+      newTab => {if (folder) navigate(true); else void this.openPage(node,target,newTab);}, icon, depth);
+    if (target && 'line' in target && detail) this.choices.bodyResult(button,detail,target.line,path);
+    if (!folder) this.choices.allowTab(button,()=>{void this.openPage(node,target,true);});
+    const alias=!detail && layout==='tree' && this.searchCatalog().matchingAlias(node,this.input.value);
+    if (alias) this.choices.alias(button,alias);
     if (isDatabase) button.classList.add('is-database');
-    if (location && parents.length > 4) button.setAttribute('aria-description',pageLocation(parents,false));
-    return button;
-  }
-  private choice(host: HTMLElement, title: string, detail: string, choose: () => void, icon?: string, depth = 0) {
-    const button = host.createEl('button', {cls: 'bui-sidebar-search-result', attr:{type:'button'}});
-    button.style.setProperty('--bui-search-depth', String(Math.min(8, depth)));
-    if (depth) {
-      button.classList.add('is-child-page');
-      const guides = button.createSpan({cls: 'bui-search-branches', attr: {'aria-hidden': 'true'}});
-      for (let level = 0; level < Math.min(8, depth); level++) guides.createSpan({cls: 'bui-search-branch'});
+    const full=pageLocation(parents,false);
+    if (full && (full!==location || detail && !(target && 'line' in target))) button.setAttribute('aria-description',full);
+    if (full && !Platform.isMobileApp) button.title=title+' · '+full;
+    if (this.actions.locateAction?.(node)) {
+      const locate=row.createEl('button',{cls:'bui-search-locate',attr:{type:'button','aria-label':'在目录中定位 · '+title,
+        title:'在目录中定位 · Alt + Enter','aria-keyshortcuts':'Alt+Enter'}});
+      if (full) locate.setAttribute('aria-description',full);
+      setIcon(locate,'locate-fixed');
+      this.choices.activate(locate,()=>navigate());
     }
-    const label = button.createSpan({cls: 'bui-sidebar-search-title'});
-    if (icon) setIcon(label.createSpan({cls: 'bui-sidebar-search-kind'}), icon);
-    const query = this.input.value.trim().toLocaleLowerCase();
-    const at = query ? title.toLocaleLowerCase().indexOf(query) : -1;
-    if (at < 0) label.append(title);
-    else {
-      label.append(title.slice(0,at));
-      label.createEl('mark',{text:title.slice(at,at+query.length)});
-      label.append(title.slice(at+query.length));
-    }
-    if (detail) button.createSpan({cls: 'bui-sidebar-search-path', text: detail});
-    // iOS may consume the compatibility click while dismissing a keyboard.
-    // Activate a completed, stationary touch at pointerup, before that focus
-    // transition. Scrolling, cancellation and long presses remain gestures.
-    let press: {id: number; x: number; y: number; at: number} | undefined;
-    let suppressTouchClick = false;
-    button.addEventListener('pointerdown', event => {
-      this.cancelResultTouch?.(); this.cancelResultTouch = undefined;
-      suppressTouchClick = event.pointerType === 'touch';
-      press = event.pointerType === 'touch' && event.isPrimary !== false && event.button === 0
-        ? {id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp} : undefined;
-      if (press) this.cancelResultTouch = () => {press = undefined;};
-    });
-    button.addEventListener('pointermove', event => {
-      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) press = undefined;
-    });
-    button.addEventListener('pointercancel', () => {press = undefined;});
-    button.addEventListener('pointerup', event => {
-      const tap = press; press = undefined;
-      if (!tap || tap.id !== event.pointerId || event.timeStamp - tap.at > 600 ||
-          Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10 || this.stopped) return;
-      choose();
-    });
-    button.addEventListener('keydown', () => {suppressTouchClick = false;});
-    button.addEventListener('click', () => {
-      if (suppressTouchClick) {suppressTouchClick = false; return;}
-      if (!this.stopped) choose();
-    });
     return button;
   }
   private node(file: TFile, title?: string): PageNode {
@@ -404,8 +384,11 @@ export class SidebarSearchModal extends Modal {
   }
   private offerBodySearch(pages: PageNode[], query: string, entry: SearchResults, titleCount: number, heading: HTMLElement) {
     const status = heading.createDiv({cls:'bui-search-body-controls'});
-    const start = () => {
-      if (!this.isLive(entry)) return;
+    entry.pending=status;
+    const start = entry.startBody = () => {
+      if (!this.isLive(entry) || !entry.startBody) return;
+      entry.startBody=undefined;
+      if (entry.timer!==undefined) this.contentEl.ownerDocument.defaultView?.clearTimeout(entry.timer);
       status.replaceChildren();
       void this.searchBodies(pages,query,entry,status,titleCount);
     };
@@ -420,7 +403,8 @@ export class SidebarSearchModal extends Modal {
     }
   }
   private async searchBodies(pages: PageNode[], query: string, entry: SearchResults, status: HTMLElement, titleCount: number) {
-    const found: {node: PageNode; excerpt: string}[] = [];
+    entry.scanning=true;
+    const found: (BodyMatch & {node:PageNode})[]=[];
     let cursor = 0, failed = 0, completed = 0, finished = false;
     const progress = status.createSpan({text:'正在查找正文…'});
     const stop = status.createEl('button',{text:'停止',attr:{type:'button','aria-label':'停止查找正文'}});
@@ -428,6 +412,7 @@ export class SidebarSearchModal extends Modal {
     const finish = (partial: boolean) => {
       if (!live()) return;
       finished = true;
+      entry.scanning=false;
       if (partial) {
         entry.retry = true;
         status.replaceChildren(`已停止 · 已查 ${completed}/${pages.length} 篇`);
@@ -438,7 +423,7 @@ export class SidebarSearchModal extends Modal {
           entry.retry = false;
           void this.searchBodies(pages,query,entry,status,titleCount);
         });
-      } else status.remove();
+      } else {entry.pending=undefined;status.remove();}
       if (found.length) showMatches(true);
       else if (!titleCount && !partial) this.note('没有找到匹配的页面或正文', entry.element);
       if (failed) {entry.retry = true; this.note(`${failed} 篇笔记暂时无法读取`, entry.element);}
@@ -451,11 +436,7 @@ export class SidebarSearchModal extends Modal {
       }
       const host = section;
       heading!.textContent = `正文 · ${found.length}`;
-      const create = ({node,excerpt}: typeof found[number]) => {
-        const button = this.pageButton(host,node,'tree',excerpt);
-        button.classList.add('is-body-match');
-        return button;
-      };
+      const create = ({node,excerpt,line}: typeof found[number]) => this.pageButton(host,node,'tree',excerpt,{line});
       if (last) this.pageResults(entry,host,found.slice(shown),create);
       else while (shown < Math.min(12,found.length)) create(found[shown++]);
     };
@@ -468,9 +449,8 @@ export class SidebarSearchModal extends Modal {
           else {
             const raw = await this.app.vault.cachedRead(file);
             if (!live()) return;
-            const text = raw.slice(getFrontMatterInfo(raw).contentStart);
-            const at = text.toLocaleLowerCase().indexOf(query);
-            if (at >= 0) found.push({node, excerpt: text.slice(Math.max(0, at - 35), at + query.length + 95).replace(/\s+/g, ' ')});
+            const hit=bodyMatch(raw,getFrontMatterInfo(raw).contentStart,query);
+            if (hit) found.push({node,...hit});
           }
         } catch {failed++;}
         if (!live()) return;
@@ -518,7 +498,7 @@ export class SidebarSearchModal extends Modal {
       if (!matches.length) this.note(query ? '此标签没有匹配的页面' : '此标签没有可用页面');
     } else {
       const visible = [...tags].filter(([tag]) => tag.toLocaleLowerCase().includes(query)).sort(([a], [b]) => a.localeCompare(b));
-      this.pageResults(this.activeResults!,pane,visible, ([tag,pages]) => this.choice(pane, tag, `${pages.size} 个页面`, () => {
+      this.pageResults(this.activeResults!,pane,visible, ([tag,pages]) => this.choices.choice(pane, tag, `${pages.size} 个页面`, () => {
         this.tag = tag; this.input.value = ''; this.update();
       }, 'tag', Math.min(2, tag.split('/').length - 1)));
       if (!visible.length) this.note(query ? '没有找到匹配的标签' : '笔记中还没有 #标签，可在正文或 tags 属性中添加。');
@@ -542,7 +522,7 @@ export class SidebarSearchModal extends Modal {
       .sort((a, b) => Number(b instanceof TFolder) - Number(a instanceof TFolder) || a.name.localeCompare(b.name, 'zh-CN'));
     const pane = this.pane;
     this.pageResults(this.activeResults!, pane, entries, entry => {
-      if (entry instanceof TFolder) return this.choice(pane, this.fileLabel(entry.path,entry.name), '文件夹', () => {
+      if (entry instanceof TFolder) return this.choices.choice(pane, this.fileLabel(entry.path,entry.name), '文件夹', () => {
         this.folder = entry.path; this.render();
       }, 'folder');
       const node = this.node(entry);
@@ -556,6 +536,7 @@ export class SidebarSearchModal extends Modal {
   }
   private async renderBookmarks(query: string, entry: SearchResults) {
     const loading = this.note('正在读取书签…', entry.element), adapter = this.app.vault.adapter;
+    entry.pending=loading;
     try {
       const enabled: unknown = JSON.parse(await adapter.read(normalizePath(`${this.app.vault.configDir}/core-plugins.json`)));
       if (!this.isLive(entry)) return;
@@ -594,14 +575,14 @@ export class SidebarSearchModal extends Modal {
           if (item.type === 'file' && file) {
             const subpath = typeof item.subpath === 'string' && item.subpath.startsWith('#') ? item.subpath : undefined;
             const parent = pageLocation(pageParents(file,this.searchCatalog().index));
-            this.pageButton(host,file,'flat',[parent,subpath].filter(Boolean).join(' › ') || '文件书签',subpath);
+            this.pageButton(host,file,'flat',[parent,subpath].filter(Boolean).join(' › ') || '文件书签',subpath?{subpath}:undefined);
           }
-          else if (item.type === 'folder' && target instanceof TFolder) this.choice(host, label, '文件夹书签', () => {
+          else if (item.type === 'folder' && target instanceof TFolder) this.choices.choice(host, label, '文件夹书签', () => {
             this.mode = '文件列表'; this.folder = target.path; this.input.value = ''; this.update();
           }, 'folder');
           else if (item.type === 'search' && typeof item.query === 'string') {
             const raw = item.query.trim(), text = /^"[^"\\]+"$/.test(raw) ? raw.slice(1, -1) : /^[^\s:[\](){}|"-]+$/.test(raw) && !/^(AND|OR|NOT)$/i.test(raw) ? raw : undefined;
-            if (text) this.choice(host, label, '按文本搜索', () => {
+            if (text) this.choices.choice(host, label, '按文本搜索', () => {
               this.mode = '直接搜索'; this.searchScope = undefined; this.catalog = undefined; this.input.value = text; this.update();
             }, 'search');
             else this.note(`${label} — 暂不支持此保存搜索的高级表达式`, host);
@@ -614,19 +595,22 @@ export class SidebarSearchModal extends Modal {
       if (!count) this.note(query ? '没有找到匹配的书签' : '还没有保存的书签', entry.element);
       if (visited > 2000) this.note('书签过多，请在核心书签中整理后重试', entry.element);
     } catch {if (this.isLive(entry)) {entry.retry = true; loading.textContent = '书签暂时无法读取；原配置未改动。';}}
+    finally {entry.pending=undefined;}
   }
-  private async openPage(node: PageNode, subpath?: string) {
+  private async openPage(node: PageNode, target?: PageJump, newTab=false) {
     if (this.stopped || this.opening) return;
     this.composing = false;
     this.opening = true;
-    try {if (await this.actions.openPage(node, subpath) && !this.stopped) this.close();}
+    try {if (await this.actions.openPage(node,target,newTab) && !this.stopped) this.close();}
     finally {this.opening = false;}
   }
   onClose() {
+    this.releaseSheet?.();
+    this.modes?.close(false);
     this.stopped = true;
     this.catalog = undefined;
     this.tagIndex = undefined;
-    this.cancelResultTouch?.(); this.cancelResultTouch = undefined;
+    this.choices?.cancel();
     this.containerEl.removeEventListener('pointerdown', this.dismissOutside);
     for (const dispose of this.sourceListeners.splice(0)) dispose();
     this.clearResults();

@@ -1,7 +1,8 @@
 import {setIcon, type App} from 'obsidian';
 import {asText, firstPreview, type CardRow, type CardSettings} from './notion-view-model';
 
-export function imagePath(app:App,row:CardRow,value:unknown):string|undefined {
+type MediaRow=Pick<CardRow,'values'> & {entry:Pick<CardRow['entry'],'file'>};
+export function imagePath(app:App,row:MediaRow,value:unknown):string|undefined {
   for (const input of Array.isArray(value) ? value : [value]) {
     if (typeof input !== 'string') continue;
     let path = (/^!?\[\[([^\]|#]+)/.exec(input)?.[1] ?? input).trim();
@@ -17,7 +18,7 @@ export function image(host:HTMLElement,src:string,failed:()=>void) {
   img.src = src;
 }
 
-export function cardIcon(host:HTMLElement,app:App,row:CardRow,always:boolean) {
+export function cardIcon(host:HTMLElement,app:App,row:MediaRow,always:boolean) {
   const raw = asText(row.values.nf_icon);
   if (!raw && !always) return;
   const el = host.createSpan({cls:'nf-card-icon',attr:{'aria-hidden':'true'}});

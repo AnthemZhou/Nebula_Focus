@@ -90,3 +90,19 @@ test('a date range decorates the native picker and drops stale ends after edits 
   cells.clear();assert.equal(label(),null);assert.equal(input.isConnected,true);
   dom.window.close();
 });
+
+test('date intervals compare actual instants and reject missing, ambiguous or malformed endpoints', () => {
+  const {datePoint,datePair,intervalInput,editableInterval}=mod.exports;
+  assert.equal(datePair('2026-11-30','2026-12-01'),true);
+  assert.equal(datePair('2026-11-30T23:59:59-02:00','2026-12-01T01:59:59+03:00'),false);
+  assert.equal(datePair('2026-12-01T00:30+08:00','2026-11-30T17:00Z'),true);
+  assert.equal(datePair('2026-12-01T00:30:00.000000002Z','2026-12-01T00:30:00.000000001Z'),false);
+  for (const value of [null,'2026-02-29','2026-12-32','2026-01-01T24:50Z','2026-04-01T15:30',new Date()]) assert.equal(datePoint(value),false);
+  const start='2028-02-29', end='2028-03-03';
+  assert.equal(intervalInput({start,end:null}),true);
+  for (const value of [{start},{start,end,extra:false},{start,end:start+'T01:00Z'},{start:end,end:start},{start:null,end}])
+    assert.equal(intervalInput(value),false);
+  for(const item of [{start,end,time_zone:'Europe/Paris'},{start:end,end},{start,end,extra:{}},null])
+    assert.equal(editableInterval(start,{Period:item},'Period'),false);
+  assert.deepEqual(editableInterval(start,{Period:{start,end,time_zone:null}},'Period'),{start,end});
+});

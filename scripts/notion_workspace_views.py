@@ -159,13 +159,19 @@ def native_table(view, schema, title):
         config = {**config, "group_by": {**group, "property_name": name}}
     if view["type"] == "chart" and config.get("chart_type") == "line":
         axis = config["y_axis"]
-        if axis.get("aggregator") not in ("sum", "max", "min", "average", "count", "median") or config.get("sort", "x_ascending") != "x_ascending":
+        if axis.get("aggregator") not in ("sum", "max", "min", "average", "count", "median") or config.get("sort", "x_ascending") not in ("x_ascending", "x_descending"):
             raise ValueError(f"Unsupported Notion chart configuration in {view['name']}")
         field = lambda item: resolve(item.get("property_id"), item.get("property_name"))
-        x, y = field(config["x_axis"]), field(axis)
+        x = field(config["x_axis"])
+        y = field(axis) if axis["aggregator"] != "count" or axis.get("property_id") or axis.get("property_name") else None
+        unit = config["x_axis"].get("group_by")
+        if isinstance(unit, dict):
+            unit = unit.get("date_by") or unit.get("group_by")
         series = field(config["stack_by"]) if config.get("stack_by") else None
-        result.update(type="line", displayProperties=[x, y] + ([series] if series else []),
+        result.update(type="line", displayProperties=list(dict.fromkeys(k for k in (x, y, series) if k)),
                       layout={"x": x, "y": y, "series": series, "aggregate": axis["aggregator"],
+                              "xOrder": "descending" if config.get("sort") == "x_descending" else None,
+                              "period": unit if unit in ("year", "quarter", "month", "week", "day") else None,
                               "labels": bool(config.get("show_data_labels")), "fill": not config.get("hide_line_fill_area"),
                               "min": config.get("y_axis_min"), "max": config.get("y_axis_max"), "caption": config.get("caption")})
     elif view["type"] == "chart":
@@ -192,6 +198,26 @@ def card_layout(kind, config, schema):
     def field(ref):
         value = ids.get(unquote(ref.get("property_id") or "")) or ref.get("property_name")
         return value if value in schema else None
+
+    if kind in ("calendar", "timeline"):
+        def date_field(prefix):
+            return field({"property_id": config.get(prefix + "property_id"),
+                          "property_name": config.get(prefix + "property_name")})
+
+        start = date_field("date_")
+        end = date_field("end_date_") if kind == "timeline" else None
+        if not start or (kind == "timeline" and not end and
+                         (config.get("end_date_property_id") or config.get("end_date_property_name"))):
+            raise ValueError("Calendar or timeline date property not found")
+        if kind == "calendar":
+            return {"defaultDate": start, "zoom": "week" if config.get("view_range") == "week" else "month",
+                    "weekends": config.get("show_weekends") is not False}
+        pref = config.get("preference") or {}
+        zoom = pref.get("zoom_level")
+        center = pref.get("center_timestamp")
+        return {"defaultDate": start, "endDate": end, "showTable": config.get("show_table") is not False,
+                "zoom": zoom if zoom in ("hours", "day", "week", "bi_week", "month", "quarter", "year", "5_years") else "month",
+                "centerTimestamp": center if type(center) is int and abs(center) <= 2**53 - 1 else None}
 
     cover, group = config.get("cover") or {}, config.get("group_by") or {}
     mode = group.get("group_by")
@@ -240,7 +266,7 @@ def make_base(views, schemas, folder, local_id, record_path, native_views, datab
             view, config = native_table(view, schema, title)
         else:
             config = raw["configuration"]
-        if view["type"] not in ("table", "gallery", "board", "list", "feed", "line"):
+        if view["type"] not in ("table", "gallery", "board", "list", "feed", "line", "calendar", "timeline"):
             raise ValueError(f"Unsupported Notion view type {view['type']}")
         formula = "Nebula标题_" + title
         col = "formula." + formula

@@ -1,3 +1,4 @@
+import {isImeKey} from './ime-key';
 import {setIcon} from 'obsidian';
 import type {Bubble, DockNotice} from './assistant-turn';
 import {QuickConversation} from './assistant-focus';
@@ -91,7 +92,7 @@ export class MobileAssistantDock {
     this.input.addEventListener('compositionstart', () => {this.composing = true;});
     this.input.addEventListener('compositionend', () => {this.composing = false; controller.setDraft(this.input.value);});
     this.input.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !this.composing) {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isImeKey(event) && !this.composing) {
         event.preventDefault(); this.submit();
       }
     });

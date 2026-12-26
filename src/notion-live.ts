@@ -1,5 +1,6 @@
 import {Notice, type App, type Plugin, type TFile} from 'obsidian';
 import {noteHeader} from './note-source';
+import {ruleTimes} from './notion-rule-clock';
 import {computed, NotionRuleModel, type RuleRow, type RuleSources} from './notion-rule-model';
 import {equivalentCalculation, patchCalculated} from './notion-rule-refresh';
 import {findRules, readRuleDocument, resolveRuleLink, RULES_FILE, ruleFiles, sourceFolder} from './notion-rule-workspace';
@@ -15,25 +16,28 @@ const yieldFrame = () => new Promise<void>(resolve => window.setTimeout(resolve,
 // filters. This cache only narrows the next pass. It never stores results.
 export class CalculationIndex {
   private graph = new Map<string,Set<string>>();
+  private inputs = new Map<string,Set<string>>();
+  private times = new Map<string,string>();
   private membership = new Map<string,string>();
   private definition?:string;
   private dirty = new Set<string>();
+  private revision=0;
   nextTick?:number;
-  mark(path:string) {this.dirty.add(path);}
-  invalidate() {this.definition=undefined;this.nextTick=undefined;this.dirty.clear();}
+  mark(path:string) {this.dirty.add(path);this.revision++;}
+  invalidate() {
+    this.revision++;this.definition=undefined;this.nextTick=undefined;this.dirty.clear();
+    this.membership.clear();this.graph.clear();this.inputs.clear();this.times.clear();
+  }
   start(text:string, sources:RuleSources, rows:RuleRow[], clock=new Date()) {
+    const revision=this.revision;
     const links=new Map<string,string[]>();
-    let all=this.definition!==text || this.membership.size!==rows.length ||
-      (this.nextTick!==undefined && clock.getTime()>=this.nextTick);
-    let minutes=false, days=false;
+    let all=this.definition!==text || this.membership.size!==rows.length;
+    const times=ruleTimes(sources,clock);
+    const timed=new Set<string>();
+    for (const [source,stamp] of times.stamps) if (this.times.get(source)!==stamp) timed.add(source);
+    const affected=new Set(this.dirty);
     for (const [id,db] of Object.entries(sources)) {
       const fields=Object.entries(db.properties);
-      for (const [,p] of fields) {
-        if (!p.formula?.expression || minutes) continue;
-        const code=p.formula.expression.replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\//gu,' ');
-        minutes ||= /\bnow\s*\(/.test(code);
-        days ||= /\btoday\s*\(/.test(code);
-      }
       // Custom checks can inspect unrelated records outside a relation.
       if (fields.some(([,p])=>p.nf_receipt)) all=true;
       links.set(id,fields.filter(([,p])=>p.type==='relation').map(([name])=>name));
@@ -41,33 +45,52 @@ export class CalculationIndex {
     const stamp=(r:RuleRow)=>JSON.stringify([r.source,r.properties.nf_source_id,...links.get(r.source)!.map(k=>r.properties[k])]);
     if (!all) {
       for (const row of rows) {
+        if (timed.has(row.source)) affected.add(row.key);
         if (!this.membership.has(row.key) || (this.dirty.has(row.key) && this.membership.get(row.key)!==stamp(row))) {
           all=true;
           break;
         }
       }
     }
-    const affected=new Set(this.dirty);
     // Set iterators visit newly appended consumers, so chains and cycles
     // terminate without recursion. A changed relation rebuilds the graph.
     if (!all) for (const path of affected) for (const key of this.graph.get(path) ?? []) affected.add(key);
-    const graph=all ? new Map<string,Set<string>>() : this.graph;
-    // Only run a clock in a workspace whose formulas actually use one.
-    // Local midnight can be 23 or 25 hours away on a time-zone transition.
-    const nextTick=minutes ? (Math.floor(clock.getTime()/60000)+1)*60000 :
-      days ? new Date(clock.getFullYear(),clock.getMonth(),clock.getDate()+1).getTime() : undefined;
+    // Stage only newly observed inputs. A cancelled pass cannot pollute the
+    // next edit, and conditional reads can release old dependencies.
+    const reads=new Map<string,Set<string>>();
     return {
       selected: (path:string)=>all || affected.has(path),
       observe:(parent:string,child:string)=>{
-        let edges=graph.get(child);
-        if (!edges) graph.set(child,edges=new Set());
-        edges.add(parent);
+        let dependencies=reads.get(parent);
+        if (!dependencies) reads.set(parent,dependencies=new Set());
+        dependencies.add(child);
       },
       commit:()=>{
-        this.nextTick=nextTick;
-        if (all) this.membership=new Map(rows.map(row=>[row.key,stamp(row)]));
+        if (revision!==this.revision) return;
+        this.revision++;
+        this.nextTick=times.next;this.times=times.stamps;
+        if (all) {
+          this.membership=new Map(rows.map(row=>[row.key,stamp(row)]));
+          this.graph.clear();this.inputs.clear();
+        } else for (const parent of affected) {
+          for (const child of this.inputs.get(parent) ?? []) {
+            const edges=this.graph.get(child);
+            edges?.delete(parent);
+            if (!edges?.size) this.graph.delete(child);
+          }
+          this.inputs.delete(parent);
+        }
+        for (const [parent,dependencies] of reads) {
+          let inputs=this.inputs.get(parent);
+          if (!inputs) this.inputs.set(parent,inputs=new Set());
+          for (const child of dependencies) {
+            inputs.add(child);
+            let edges=this.graph.get(child);
+            if (!edges) this.graph.set(child,edges=new Set());
+            edges.add(parent);
+          }
+        }
         this.definition=text;
-        this.graph=graph;
         this.dirty.clear();
       },
     };
@@ -138,7 +161,7 @@ export async function updateLocalCalculations(app: App, rules: TFile, current: (
     if (!current()) return report;
     const text = await app.vault.read(file);
     const live = noteHeader(text).properties;
-    for (const key of ['nf_source_id','nf_source_collection','nf_unavailable_fields','nf_date_ranges', ...Object.keys(sources[row.source].properties)]) {
+    for (const key of ['nf_source_id','nf_source_collection','nf_unavailable_fields','nf_date_ranges','nf_people', ...Object.keys(sources[row.source].properties)]) {
       if (JSON.stringify(live[key]) !== JSON.stringify(row.properties[key])) {
         report.errors++;
         report.firstError = '笔记属性已变化，等待重新索引';

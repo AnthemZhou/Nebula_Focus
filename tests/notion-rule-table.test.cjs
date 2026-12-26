@@ -4,6 +4,41 @@ const {EventEmitter}=require('node:events');
 const {JSDOM}=require('jsdom');
 const {buildSync}=require('esbuild');
 
+test('formula links are local label text until rendered, with distinct activation and edit targets',()=>{
+  const dom=new JSDOM('<main></main>'),doc=dom.window.document,proto=dom.window.HTMLElement.prototype;
+  proto.createEl=function(tag,{text,cls,attr}={}){const el=doc.createElement(tag);if(cls)el.className=cls;
+    for(const [key,value] of Object.entries(attr||{}))el.setAttribute(key,value);
+    if(text)el.textContent=text;this.append(el);return el;};
+  proto.createSpan=function(opts){return this.createEl('span',opts);};
+  proto.setText=function(text){this.textContent=text;};
+  proto.empty=function(){this.replaceChildren();};
+  const m={exports:{}},code=buildSync({stdin:{contents:'export * from "./src/notion-formula";export * from "./src/notion-text-style";',
+    loader:'ts',resolveDir:process.cwd()},bundle:true,write:false,format:'cjs',platform:'node'}).outputFiles[0].text;
+  new Function('module','exports',code)(m,m.exports);
+  const {parseFormula,evaluateFormula,ruleTrigger,hasRuleLink}=m.exports;
+  const make=(url,rich=true)=>evaluateFormula(parseFormula('style(link("<Go>",prop("Link")),"green") + "!"',true),()=>url,undefined,rich);
+  const host=doc.querySelector('main');
+  assert.equal(make('https://example.test',false),'<Go>!');
+  for(const link of ['javascript:alert(1)','data:text/html,test','file:///doc','obsidian://open','https://user@server/',
+    'mailto:x@example.test?body=secret','//example.test','https://example.test\na','tel:0*20#','about:blank']){
+    assert.equal(hasRuleLink(make(link)),false);
+  }
+  for(const link of ['https://example.test/a','tel:+123456789','mailto:user@example.test']) {
+    host.replaceChildren();
+    const {element,button}=ruleTrigger(host,make(link),'Edit');
+    const target=element.querySelector('a');
+    assert.equal(target.getAttribute('href'),link);
+    assert.equal(target.textContent,'<Go>');assert.equal(target.childElementCount,0);
+    assert.ok(target.classList.contains('bui-notion-green'));assert.ok(target.relList.contains('noreferrer'));
+    assert.equal(target.closest('button'),null);
+    let edits=0,opened=0;button.onclick=()=>edits++;host.onclick=()=>opened++;
+    target.addEventListener('click',e=>e.preventDefault());
+    target.click();assert.equal(edits,0);assert.equal(opened,0);
+    button.click();assert.equal(edits,1);
+  }
+  dom.window.close();
+});
+
 test('Bases calculates read-only cells from related notes when inputs change',async()=>{
   const dom=new JSDOM('<main></main>');
   const doc=dom.window.document;

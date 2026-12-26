@@ -33,9 +33,26 @@ export function pageLocation(parents: readonly PageNode[], compact = true) {
   return labels.join(' › ');
 }
 
+/** Put the nearest real location last. The UI can drop the optional prefix
+ * without losing the actual database or folder when the drawer narrows. */
+export function displayParents(parents: readonly PageNode[]) {
+  const levels = parents.filter(parent => parent.kind !== 'folder' ||
+    !['Database','Pages','Records','Bases'].includes(parent.title));
+  return levels.length ? levels : parents;
+}
+export function activityLocation(parents: readonly PageNode[]) {
+  const trail = displayParents(parents);
+  const last = trail.at(-1);
+  const previous = trail.at(-2);
+  return {
+    parent: last ? pageLocation([last]) : '',
+    ancestor: previous ? pageLocation([previous]) : '',
+  };
+}
+
 export type SearchScope = {kind: 'databases'} | {kind: 'branch'; id: string; title: string};
-type Entry = {title: string; aliases: string[]; path: string};
-type SearchPreferences = {scope?: SearchScope; recent?: readonly string[]};
+type Entry = {title: string; aliases: string[]; labels:string[]; path: string};
+type SearchPreferences = {scope?: SearchScope; recent?: readonly string[]; includeFolder?:(node:PageNode)=>boolean};
 const normalized = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim().replace(/\s+/g, ' ');
 const tokens = (query: string) => query.split(/[/\s]+/).filter(Boolean);
 
@@ -64,6 +81,7 @@ export class SidebarCatalog {
   readonly pages: PageNode[];
   readonly databases: PageNode[];
   private readonly files: PageNode[];
+  private readonly folders: PageNode[];
   private entries = new Map<PageNode, Entry>();
   private locations = new Map<string, string>();
   private branches = new Map<string, PageNode[]>();
@@ -71,6 +89,7 @@ export class SidebarCatalog {
   constructor(nodes: PageNode[], private aliases: (node: PageNode) => unknown = () => undefined) {
     this.index = indexSidebarNodes(nodes);
     this.files = nodes.filter(node => !!node.filePath && (node.kind === 'page' || node.kind === 'database'));
+    this.folders = nodes.filter(node => node.kind==='folder' && !node.filePath && node.folderPath);
     this.pages = this.files.filter(node => node.kind === 'page');
     this.databases = this.files.filter(node => node.kind === 'database');
   }
@@ -80,18 +99,31 @@ export class SidebarCatalog {
     if (!item) {
       const names = node.kind === 'page' ? this.aliases(node) : undefined;
       const title = normalized(node.title);
-      const aliases = (Array.isArray(names) ? names : [names])
+      const labels = (Array.isArray(names) ? names : [names])
         .filter((value): value is string => typeof value === 'string')
-        .map(normalized).filter(name => !!name && name !== title && !sourceId.test(name));
+        .map(value=>readableName(value,'')).filter(name => !!name && normalized(name)!==title);
+      const aliases=labels.map(normalized);
       let path = this.locations.get(node.parent);
       if (path === undefined) {
         path = normalized(pageLocation(pageParents(node, this.index), false));
         this.locations.set(node.parent, path);
       }
-      item = {title, aliases, path};
+      item = {title, aliases, labels, path};
       this.entries.set(node, item);
     }
     return item;
+  }
+
+  /** Show the alias that explains a match, without exposing raw import ids. */
+  matchingAlias(node:PageNode,value:string) {
+    const query=normalized(value);
+    if (!query || node.kind!=='page') return;
+    const entry=this.entry(node);
+    if (!entry.aliases.length || entry.title.includes(query)) return;
+    const literal=entry.aliases.findIndex(name=>name.includes(query));
+    if (literal>=0) return entry.labels[literal];
+    const missing=tokens(query).filter(part=>!entry.title.includes(part) && !entry.path.includes(part));
+    return entry.labels[entry.aliases.findIndex(name=>missing.some(part=>name.includes(part)))];
   }
 
   private scoped(scope?: SearchScope) {
@@ -111,7 +143,7 @@ export class SidebarCatalog {
 
   /** Return separate lists so an unavailable or slow file never blocks title
    * matches. Stable sorting keeps manual order between equally relevant hits. */
-  find(value: string, {scope, recent = []}: SearchPreferences = {}) {
+  find(value: string, {scope, recent = [],includeFolder}: SearchPreferences = {}) {
     const query = normalized(value);
     const parts = tokens(query);
     const files = this.scoped(scope);
@@ -131,6 +163,14 @@ export class SidebarCatalog {
       const rank = score(this.entry(node), query, parts);
       if (rank >= 0) ranked.push({node, rank});
       else if (node.kind === 'page') remaining.push(node);
+    }
+    if (includeFolder && scope?.kind!=='databases') {
+      const parent=scope && this.index.get(scope.id);
+      for (const node of this.folders) {
+        const rank=score(this.entry(node),query,parts);
+        if (rank<0 || (scope && (!parent || !pageParents(node,this.index).includes(parent)))) continue;
+        if (includeFolder(node)) ranked.push({node,rank});
+      }
     }
     ranked.sort((a, b) => a.rank - b.rank);
     return {recent: [] as PageNode[], matches: ranked.map(hit => hit.node), remaining};

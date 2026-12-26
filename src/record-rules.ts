@@ -1,4 +1,5 @@
 import {tableProfile, tableTitleProfiles} from './table-profile';
+import {datePoint,intervalInput} from './record-date';
 
 export type RecordData = {path: string; properties: Record<string, unknown>};
 export type FieldType = 'text' | 'number' | 'checkbox' | 'date' | 'datetime' | 'list' | 'select' | 'multi-select' | 'relation' | 'people' | 'attachment' | 'unknown';
@@ -242,9 +243,9 @@ export function validateFields(input: unknown, fields: RecordField[]): Record<st
     if (['text', 'select'].includes(field.type)) valid ||= typeof value === 'string';
     if (field.type === 'number') valid ||= typeof value === 'number' && Number.isFinite(value);
     if (field.type === 'checkbox') valid ||= typeof value === 'boolean';
-    if (field.type === 'date' || field.type === 'datetime') valid ||= typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-    if (field.type === 'datetime') valid ||= typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(Date.parse(value));
+    if (field.type === 'date' || field.type === 'datetime') valid ||= datePoint(value) || intervalInput(value);
+    // Existing clients can also supply a local datetime without an offset.
+    if (field.type === 'datetime') valid ||= typeof value==='string' && value.includes('T') && datePoint(value+'Z');
     if (['list', 'multi-select'].includes(field.type)) valid ||= strings;
     if (field.type === 'people') {
       valid ||= strings;

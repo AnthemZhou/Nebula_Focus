@@ -5,7 +5,9 @@ import {parseFormula} from './notion-formula';
 import type {RuleProperty, RuleSources} from './notion-rule-model';
 import {readRuleDocument} from './notion-rule-workspace';
 
-export type LayoutKind = 'gallery' | 'board' | 'list' | 'feed' | 'line';
+export type LayoutKind = 'gallery' | 'board' | 'list' | 'feed' | 'line' | 'calendar' | 'timeline';
+export const zoomLevels=['hours','day','week','bi_week','month','quarter','year','5_years'] as const;
+export type ScheduleZoom=typeof zoomLevels[number];
 export type NotionLayout = {
   sourceView:string; kind:LayoutKind; database?:string;
   cover?:'none' | 'page_cover' | 'page_content_first' | 'property';
@@ -16,8 +18,11 @@ export type NotionLayout = {
   group?:string; hideEmpty?:boolean; groupSort?:'ascending'|'descending'|'manual';
   originalGroupMissing?:boolean;
   x?:string; y?:string; series?:string; aggregate?:string;
+  period?:'day'|'week'|'month'|'quarter'|'year';
+  xOrder?:'descending'|'ascending';
   min?:number; max?:number; caption?:string; labels?:boolean; fill?:boolean;
-  defaultDate?:string;
+  defaultDate?:string; endDate?:string; zoom?:ScheduleZoom; weekends?:boolean;
+  weekStart?:'monday'|'sunday'; showTable?:boolean; centerTimestamp?:number;
 };
 type QuickFilter = {key:string; op:'=='|'!='; values:string[]};
 type RestoreView = {name:string; sid:string; layout?:NotionLayout; quick?:QuickFilter[]; duplicateFrom?:string; index:number};
@@ -118,13 +123,30 @@ function layoutFor(raw:Dict,properties:Dict,viewId:string):NotionLayout|undefine
     if (c.chart_type === 'column') return; // The native column chart already has a live data binding.
     if (c.chart_type !== 'line') return;
     const x = resolveField(properties,c.x_axis), y = resolveField(properties,c.y_axis);
-    if (!x || !y) throw Error('折线图缺少可用的横轴或纵轴');
+    const aggregate=string(record(c.y_axis).aggregator);
+    if (!x || (!y && aggregate!=='count')) throw Error('折线图缺少可用的横轴或纵轴');
+    const grouping=record(c.x_axis).group_by;
+    const unit=object(grouping)?grouping.date_by ?? grouping.group_by:grouping;
+    const period=unit==='year'||unit==='quarter'||unit==='month'||unit==='week'||unit==='day'?unit:undefined;
     return {sourceView:viewId,kind:'line',x,y,series:resolveField(properties,c.stack_by),
-      aggregate:string(record(c.y_axis).aggregator), caption:typeof c.caption === 'string' ? c.caption : undefined,
+      period,xOrder:c.sort==='x_descending'?'descending':undefined,
+      aggregate, caption:typeof c.caption === 'string' ? c.caption : undefined,
       labels:c.show_data_labels === true, fill:c.hide_line_fill_area !== true,
       min:typeof c.y_axis_min === 'number' ? c.y_axis_min : undefined, max:typeof c.y_axis_max === 'number' ? c.y_axis_max : undefined};
   }
   const kind = raw.type;
+  if (kind==='calendar' || kind==='timeline') {
+    const defaultDate=resolveField(properties,{property_id:c.date_property_id,property_name:c.date_property_name});
+    const endDate=kind==='timeline'?resolveField(properties,{property_id:c.end_date_property_id,property_name:c.end_date_property_name}):undefined;
+    if (!defaultDate || (!endDate && kind==='timeline' && (c.end_date_property_id || c.end_date_property_name)))
+      throw Error('日历或时间线的日期字段不可用');
+    if (kind==='calendar') return {sourceView:viewId,kind,defaultDate,
+      zoom:c.view_range==='week'?'week':'month',weekends:c.show_weekends!==false};
+    const {zoom_level,center_timestamp}=object(c.preference)?c.preference:{};
+    return {sourceView:viewId,kind,defaultDate,endDate,showTable:c.show_table!==false,
+      zoom:zoomLevels.find(x=>x===zoom_level)??'month',
+      centerTimestamp:typeof center_timestamp==='number' && Number.isSafeInteger(center_timestamp)?center_timestamp:undefined};
+  }
   if (kind !== 'gallery' && kind !== 'board' && kind !== 'list') return;
   const cover = object(c.cover) ? c.cover : {}, grouping = object(c.group_by) ? c.group_by : undefined;
   const group = resolveField(properties,grouping);
@@ -164,7 +186,7 @@ export function compileBackup(read:(path:string)=>unknown):RestorePlan {
   const views = record(m.views), converted = record(m.converted), original = new Map<string,Dict>();
   const differences = object(m.layoutDifferences) ? m.layoutDifferences : {};
   const plan:RestorePlan = {sources:Object.create(null) as RuleSources,files:new Map(),formulas:0,rollups:0,
-    restored:{gallery:0,board:0,list:0,line:0,feed:0},warnings:[]};
+    restored:{gallery:0,board:0,list:0,line:0,feed:0,calendar:0,timeline:0},warnings:[]};
   for (const value of new Set(Object.values(dbSources))) {
     const sid = id(value), path = localBasePath(paths[sid]), folder = path.slice(0,-5);
     const source = record(read('datasource/'+sid)), properties = record(source.properties);

@@ -1,10 +1,11 @@
+import {fitMobileSheet} from './mobile-sheet';
 import {Modal,Notice,TFolder,TFile,parseYaml,stringifyYaml,type App,type Plugin} from 'obsidian';
 import {noteHeader} from './note-source';
 import {validPageName} from './page-tree';
 import {object,writableKey} from './record-rules';
 import {findRules,readSources,sourceFolder} from './notion-rule-workspace';
 import {computed} from './notion-rule-model';
-import {strings,asText,type CardSettings} from './notion-view-model';
+import {strings,asText,aliasNames,type CardSettings} from './notion-view-model';
 import type {RecordService} from './record-api';
 
 const folderName='模板';
@@ -22,7 +23,7 @@ export function localTemplates(app:App,settings:CardSettings):Template[] {
     if (!(file instanceof TFile) || file.extension!=='md') continue;
     const meta=app.metadataCache.getFileCache(file)?.frontmatter;
     if (!meta || meta.nf_template_for!==settings.collection || meta.nf_source_collection) continue;
-    results.push({file,name:strings(meta.aliases)[0] || file.basename});
+    results.push({file,name:aliasNames(meta.aliases)[0] || file.basename});
   }
   return results.sort((a,b)=>a.name.localeCompare(b.name));
 }
@@ -128,9 +129,11 @@ export function templateTarget(text:string,database:string) {
 }
 
 class SaveTemplate extends Modal {
+  private releaseSheet?: () => void;
   constructor(app:App,private queue:Queue,private file:TFile,private text:string,private settings:CardSettings,
     private data:ReturnType<typeof templateData>) {super(app);}
   onOpen() {
+    this.releaseSheet = fitMobileSheet(this.contentEl);
     this.setTitle('保存为数据库模板');
     const input=this.contentEl.createEl('input',{cls:'nf-layout-title-input',type:'text',placeholder:'模板名称',attr:{'aria-label':'模板名称'}});
     const info=this.contentEl.createDiv({cls:'nf-template-info setting-item-description'});
@@ -160,7 +163,10 @@ class SaveTemplate extends Modal {
     };
     input.focus();
   }
-  onClose() {this.contentEl.empty();}
+  onClose() {
+    this.releaseSheet?.();
+    this.contentEl.empty();
+  }
 }
 
 export function registerTemplates(plugin:Plugin,queue:Queue,use:UseTemplate) {

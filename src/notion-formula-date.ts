@@ -8,6 +8,17 @@ const dateShape = /^\d{4}-\d{2}-\d{2}(?:T|$)/;
 const pad = (n:number) => String(Math.abs(n)).padStart(2,'0');
 export const looksLikeDate = (value:unknown):value is string => typeof value==='string' && dateShape.test(value);
 
+/** Ranges are serializable across a formula result, a let binding and a
+ * show-original rollup. Scalar calendar operations use the start by default. */
+export function dateEdge(value:string,end=false) {
+  const split=value.indexOf(' → ');
+  if (split<0) return value;
+  if (value.indexOf(' → ',split+3)>=0) throw Error('日期区间无效');
+  const left=value.slice(0,split),right=value.slice(split+3);
+  if (!left || !right) throw Error('日期区间不完整');
+  return end?right:left;
+}
+
 export function localDate(clock:Date,includeTime:boolean) {
   if (!Number.isFinite(clock.getTime())) throw Error('日期超出范围');
   const day=String(clock.getFullYear()).padStart(4,'0')+'-'+pad(clock.getMonth()+1)+'-'+pad(clock.getDate());

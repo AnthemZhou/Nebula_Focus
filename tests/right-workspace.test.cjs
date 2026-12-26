@@ -558,3 +558,20 @@ test('rapid ordinary sidebar selections only open the latest requested page in t
     assert.deepEqual(f.opened.map(call => call.path), ['Notes/Beta.md']);
   } finally {await f.close();}
 });
+
+test('a requested Base view opens in the main region, reuses the pinned leaf and preserves other state',async()=>{
+  for (const mobile of [false,true]) {
+    const f=fixture({mobile});try{
+      await f.start();f.left.getViewState().pinned=false;
+      const file=f.files.get('Views/Ideas.base');
+      const leaf=await f.controller.openFileInMain(file,f.left,false,'By date');
+      assert.equal(f.opened.at(-1).options.state.viewName,'By date');
+      const state=leaf.getViewState();state.pinned=true;state.state.flag=17;
+      const next=await f.controller.openFileInMain(file,leaf,false,'Board');
+      assert.equal(next,leaf);
+      assert.deepEqual(next.getViewState().state,{file:file.path,viewName:'Board',flag:17});
+      assert.equal(next.getViewState().pinned,true);
+      assert.equal(f.opened.length,1);assert.equal(f.leaves.length,1);
+    }finally{await f.close();}
+  }
+});

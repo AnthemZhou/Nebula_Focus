@@ -1,3 +1,14 @@
+import type {RuleProperty} from './notion-rule-model';
+import type {RuleValue} from './notion-text-style';
+
+export function displayFormat(spec?:RuleProperty) {
+  return spec?.numberFormat ?? (spec?.rollup?.function?.startsWith('percent_') ? 'percent' : undefined);
+}
+export function formattedResult(value:RuleValue,spec?:RuleProperty) {
+  const format=displayFormat(spec);
+  return typeof value==='number' && format ? numberText(value,format) ?? value : value;
+}
+
 // Formatting is display-only. Sorts, saved values, links and formula inputs
 // always use the original number, including all of its fractional digits.
 const currencies = {

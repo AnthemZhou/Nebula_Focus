@@ -1,3 +1,4 @@
+import {fitMobileSheet} from './mobile-sheet';
 import {Modal, Notice, parseYaml, type App, type Plugin, type TFile} from 'obsidian';
 import {inputFieldForm,inputFieldPlan} from './notion-base-fields';
 import {planColumns} from './assistant-columns';
@@ -117,10 +118,15 @@ export async function addLocalProperty(app:App,rules:TFile,source:string,name:st
 }
 
 class FieldManager extends Modal {
+  private releaseSheet?: () => void;
   private closed=false;
   constructor(app:App,private file:TFile,private rules:TFile,private queue:Queue) {super(app);}
-  onClose() {this.closed=true;this.contentEl.empty();}
+  onClose() {
+    this.releaseSheet?.();
+    this.closed=true;this.contentEl.empty();
+  }
   async onOpen() {
+    this.releaseSheet = fitMobileSheet(this.contentEl);
     this.setTitle('管理公式与汇总');
     const host=this.contentEl;
     host.addClass('nf-field-manager');

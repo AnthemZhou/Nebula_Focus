@@ -15,6 +15,10 @@ function fixture(initial, initialEnabled = true, options = {}) {
   };
   win.HTMLElement.prototype.createDiv = function(options) {return this.createEl('div', options);};
   win.HTMLElement.prototype.createSpan = function(options) {return this.createEl('span', options);};
+  doc.win = win;
+  win.createFragment = () => doc.createDocumentFragment();
+  win.DocumentFragment.prototype.createEl = win.HTMLElement.prototype.createEl;
+  win.DocumentFragment.prototype.createDiv = win.HTMLElement.prototype.createDiv;
   class Component {registerEvent() {}}
   class TFile {constructor(path) {this.path = path; this.name = path.split('/').pop(); this.extension = path.split('.').pop(); this.basename = this.name.slice(0, -(this.extension.length + 1));}}
   class TFolder {constructor(path, children) {this.path = path; this.name = path.split('/').pop(); this.children = children; for (const child of children) child.parent = this;}}
@@ -54,8 +58,8 @@ function fixture(initial, initialEnabled = true, options = {}) {
     getFileByPath(path) {const entry = find(path); return entry instanceof TFile ? entry : null;},
     async cachedRead(file) {reads.push(file.path); return readBody(file);},
     adapter: {async exists(path) {return disk.has(path);}, async read(path) {reads.push(path); if (!disk.has(path)) throw new Error('ENOENT'); return disk.get(path);}},
-    async createFolder(path) {created.push({folder: path}); const parent = find(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'); parent.children.push(new TFolder(path, []));},
-    async create(path, content) {created.push({file: path, content}); const file = new TFile(path); const parent = find(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'); parent.children.push(file); return file;}},
+    async createFolder(path) {created.push({folder: path}); const parent = find(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'); const folder = new TFolder(path, []); folder.parent = parent; parent.children.push(folder); return folder;},
+    async create(path, content) {created.push({file: path, content}); const file = new TFile(path); const parent = find(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/'); file.parent = parent; parent.children.push(file); return file;}},
     workspace: {...workspaceEvents, rootSplit: {}, onLayoutReady(fn) {layoutReady.push(fn);}, getActiveFile: () => find(active),
       getActiveViewOfType(Type) {const current = sidebarFocused ? view : contentLeaf.view; return current instanceof Type ? current : null;},
       getMostRecentLeaf: () => contentLeaf, leftSplit: {collapse() {collapsed++;}},
@@ -71,11 +75,14 @@ function fixture(initial, initialEnabled = true, options = {}) {
       this.contentEl = this.modalEl.createDiv({cls: 'modal-content'}); doc.body.append(this.containerEl); modals.push(this);
     }
     setTitle(title) {this.title = title;}
+    onOpen() {}
+    onClose() {}
     open() {this.closed = false; this.onOpen();}
     close() {if (this.closed) return; this.closed = true; this.onClose(); this.containerEl.remove();}
   }
   class Menu {constructor() {menus.push(this); this.items = [];} setUseNativeMenu() {return this;} addItem(fn) {const item = {setTitle(title) {this.title = title; return this;}, setIcon() {return this;}, setChecked() {return this;}, setDisabled(disabled) {this.disabled = disabled; return this;}, onClick(fn) {this.click = fn; return this;}}; fn(item); this.items.push(item); return this;} addSeparator() {} showAtPosition() {}}
-  const obsidian = {PluginSettingTab: class {constructor(app) {this.app = app;} update() {}}, Platform: platform, Component, View, ItemView, FileView, MarkdownView: FileView, TFile, TFolder, Modal, Menu, Notice: class {constructor(value) {notices.push(value);}}, setIcon: (el, icon) => {el.dataset.icon = icon;},
+  const obsidian = {PluginSettingTab: class {constructor(app) {this.app = app;} update() {}}, Platform: platform, Component, View, ItemView, FileView, MarkdownView: FileView, TFile, TFolder, Modal, Menu, Notice: class {constructor(value) {notices.push(value);} hide() {this.hidden = true;}}, setIcon: (el, icon) => {el.dataset.icon = icon;},
+    parseYaml:require('yaml').parse,
     getFrontMatterInfo: raw => ({contentStart: /^---\r?\n[\s\S]*?\n---(?:\r?\n|$)/.exec(raw)?.[0].length ?? 0}),
     normalizePath: path => path.replace(/\\/g, '/').replace(/\/+$/, ''),
     getAllTags: cache => [...(cache.tags ?? []).map(item => item.tag), ...(cache.frontmatter?.tags ?? []).map(tag => '#' + tag.replace(/^#/, ''))]};
@@ -91,6 +98,16 @@ function fixture(initial, initialEnabled = true, options = {}) {
   return {dom, doc, win, root, sidebar, view, writes, opens, notices, menus, commands, created, modals, settingTabs, layoutReady, ribbonIcon, find, click, key, settle,
     leaves, revealed, viewStates, addLeaf, app, contents, metadata, disk, reads, setReadBody: reader => {readBody = reader;}, setSwitchHook: hook => {switchHook = hook;},
     collapsed: () => collapsed, platform, setActive: path => {active = path; activeType = 'markdown'; sidebarFocused = false;}, setActiveType: type => {activeType = type; sidebarFocused = false;}, focusSidebar: () => {sidebarFocused = true;}, failOpen: () => {failOpen = true;},
+    menuAction(label) {
+      if (!platform.isPhone) return menus.at(-1).items.find(item=>item.title===label).click();
+      const sheet=modals.at(-1);
+      assert.ok(sheet.modalEl.classList.contains('bui-sidebar-action-sheet'),'expected the mobile action sheet');
+      const action=[...sheet.contentEl.querySelectorAll('button')].find(item=>item.getAttribute('aria-label')===label);
+      assert.ok(action && !action.disabled, 'expected available action '+label);
+      action.click();
+      assert.equal(sheet.closed,true);
+      return this.settle();
+    },
     row: id => [...doc.querySelectorAll('.bui-page-row')].find(row => row.dataset.id === id),
     failSave() {failSave = true;}, restoreSave() {failSave = false;}, close() {for (const current of [...sidebar.views]) current.onClose(); view.onClose(); sidebar.onunload(); win.close();}};
 }

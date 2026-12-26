@@ -1,3 +1,4 @@
+import {copyText} from './copy-text';
 import {Notice, setIcon} from 'obsidian';
 
 /** Keep iOS selection handles native. A press may start in a nested Markdown
@@ -30,24 +31,7 @@ export function containMessageSelection(log: HTMLElement) {
 }
 
 export async function copyMessage(doc: Document, text: string) {
-  try {
-    await doc.defaultView!.navigator.clipboard.writeText(text);
-  } catch {
-    // A local WKWebView may not expose navigator.clipboard. Keep this
-    // fallback inside the click and remove the temporary control immediately.
-    const field = doc.createElement('textarea');
-    const previous = doc.activeElement as HTMLElement | null;
-    field.className = 'bui-ai-copy-buffer';
-    field.value = text; field.readOnly = true;
-    doc.body.append(field);
-    try {
-      field.focus({preventScroll:true});
-      field.select(); field.setSelectionRange(0, text.length);
-      if (!doc.execCommand('copy')) throw Error();
-    } catch {new Notice('无法使用剪贴板，请长按文字复制'); return;}
-    finally {field.remove(); previous?.focus?.({preventScroll:true});}
-  }
-  new Notice('已复制整段消息');
+  new Notice(await copyText(doc,text) ? '已复制整段消息' : '无法使用剪贴板，请长按文字复制');
 }
 
 export function messageCopyButton(parent: HTMLElement, text: string, label: string) {

@@ -1,4 +1,5 @@
 import {revision} from './record-revision';
+import {applyIntervals,intervalSummary} from './record-intervals';
 import {App, TFile, TFolder, getFrontMatterInfo, parseYaml, stringifyYaml} from 'obsidian';
 import {RecordError, object, recordFilter, recordSchema, safePath, validateFields, type RecordData, type RecordField} from './record-rules';
 import {planColumns} from './assistant-columns';
@@ -180,6 +181,9 @@ export class RecordService {
     if (!file) throw new RecordError('database_not_found', '数据库不存在', {path});
     const source = await this.app.vault.read(file), base: unknown = parseYaml(source);
     if (!object(base) || !Array.isArray(base.views)) throw new RecordError('invalid_database', '数据库配置无效');
+    if ((input.action==='create' || input.action==='update') && input.expectedSchemaRevision!==undefined &&
+        await revision(source)!==input.expectedSchemaRevision)
+      throw new RecordError('database_changed', '来源视图已改变，请重新打开后再试');
     const views = base.views.filter(object);
     const matches = input.view === undefined ? views : views.filter(view => view.name === input.view);
     if (matches.length !== 1) throw new RecordError('ambiguous_view', '请指定唯一的数据库视图', {views: views.map(view => view.name)});
@@ -241,6 +245,7 @@ export class RecordService {
     return {database: db.file.path, view: db.view.name, count: db.records.length, ...db.schema,
       rules: {propertiesUseExactKeys: true, formulasAreReadOnly: true, createRequiresRequestId: true,
         updateRequiresRevision: true, nullRemovesProperty: true,
+        dateRanges: '日期可传 YYYY-MM-DD 或带时区的 ISO 时间。区间用 {start,end}，两端精度一致。已有区间请先读取 dateRanges，显式传 end: null 可移除结束日期。',
         liveComputed: '含 Notion 核算规则的数据库可在 read/query 指定 computed:true 或公式/汇总字段名数组，以当前笔记作只读核算；检查 computed.errors。',
         people: '使用已授权人员的 ID 数组，见字段 people，回读 result.people 核对身份。',
         attachments: '使用已存在的库内附件链接，例如 [[Attachments/参考图.png]]'}};
@@ -256,13 +261,14 @@ export class RecordService {
   private async result(record: Snapshot, db: Database, body: boolean) {
     const title = this.title(record, db);
     const properties = Object.fromEntries(Object.entries(record.properties).filter(([key]) => !key.startsWith('nf_')));
+    const dateRanges = intervalSummary(record.properties,db.schema.fields);
     const calculated = db.calculations?.result(record);
     if (calculated) {
       Object.assign(properties, calculated.values);
       for (const key of Object.keys(calculated.errors)) delete properties[key];
     }
     return {database: db.file.path, view: db.view.name, path: record.path, title,
-      properties, ...(calculated ? {computed: calculated} : {}),
+      properties, ...(dateRanges ? {dateRanges} : {}), ...(calculated ? {computed: calculated} : {}),
       ...(object(record.properties.nf_people) ? {people: record.properties.nf_people} : {}),
       ...(object(record.properties[RELATION_PENDING]) ? {pendingRelations: record.properties[RELATION_PENDING].fields} : {}),
       revision: await revision(record.content), ...this.links(record.path, title),
@@ -328,6 +334,7 @@ export class RecordService {
     const path = `${db.schema.folder ? db.schema.folder + '/' : ''}${filename(title)}.md`;
     await this.checkLinks(properties, db, path);
     applyPeople(properties, {}, db.schema.fields);
+    applyIntervals(properties, db.schema.defaults, db.schema.fields);
     const combined: Record<string, unknown> = {...db.schema.defaults, ...properties, [REQUEST_ID]: requestId, [REQUEST_HASH]: signature};
     const dual = dualFields(db.schema.fields, Object.keys(properties));
     if (dual.length) combined[RELATION_PENDING] = {request:signature, fields:dual.map(field => field.key)};
@@ -368,6 +375,7 @@ export class RecordService {
     const patch = validateFields(input.properties ?? {}, db.schema.fields);
     await this.checkLinks(patch, db, target.path);
     applyPeople(patch, target.properties, db.schema.fields);
+    applyIntervals(patch, target.properties, db.schema.fields);
     if (input.body !== undefined && input.append !== undefined) throw new RecordError('invalid_body', 'body 与 append 不能同时指定');
     for (const key of ['body', 'append']) if (input[key] !== undefined && (typeof input[key] !== 'string' || input[key].length > MAX_BODY))
       throw new RecordError('invalid_body', `${key} 必须是正文字符串`);
