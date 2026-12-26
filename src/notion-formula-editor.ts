@@ -1,16 +1,45 @@
 import {Modal, type App, type TFile} from 'obsidian';
 import {notionColors, renderRuleValue} from './notion-text-style';
 import {parseFormula, type RuleValue} from './notion-formula';
-import {NotionRuleModel, type RuleRow, type RuleSources} from './notion-rule-model';
+import {rollupNames, rollupMethods} from './notion-aggregate';
+import {NotionRuleModel, type RuleRow, type Rollup, type RuleSources, type RuleProperty} from './notion-rule-model';
 import {loadRuleWorkspace, readRuleDocument, resolveRuleLink} from './notion-rule-workspace';
 
 type Workspace = Awaited<ReturnType<typeof loadRuleWorkspace>>;
+export type NewCalculation = {source:string; save:(property:RuleProperty)=>Promise<void>};
+
+function editTarget(workspace:Workspace, path:string, field:string, type:'formula'|'rollup', adding?:NewCalculation, emptySource?:string) {
+  const existing = workspace.rows.get(path);
+  if (!adding && !existing && (path || !emptySource)) throw Error('未找到用于预览的记录');
+  const source = adding?.source ?? existing?.source ?? emptySource!;
+  const db = workspace.sources[source];
+  if (!db || existing && existing.source !== source) throw Error('预览记录所属的数据库已改变');
+  const row = existing ?? {key:'',source,properties:{}};
+  if (!adding) return row;
+  if (Object.hasOwn(db.properties,field)) throw Error('此名称已被使用');
+  const spec: RuleProperty = {type};
+  if (type==='rollup') {
+    const key = Object.keys(db.properties).find(name => {
+      const target = db.properties[name].relation?.data_source_id;
+      return target && workspace.sources[target]?.properties;
+    });
+    if (!key) throw Error('这个数据库没有可用于汇总的关联字段');
+    const fields = workspace.sources[db.properties[key].relation!.data_source_id].properties;
+    const name = Object.keys(fields).find(k=>fields[k].type==='number') ?? Object.keys(fields)[0];
+    if (!name) throw Error('关联数据库没有可用的目标字段');
+    spec.rollup={relation_property_name:key,rollup_property_name:name,function:fields[name].type==='number'?'sum':'count'};
+  }
+  // A private draft allows the same preview and dependency checks as editing
+  // a real field. Closing either editor never creates an empty field.
+  workspace.sources = {...workspace.sources,[source]:{...db,properties:{...db.properties,[field]:spec}}};
+  return row;
+}
 
 // Tokenize incomplete drafts as well as valid formulas so typing an opening
 // quote or parenthesis doesn't remove highlighting from the rest of the editor.
 function highlightFormula(mirror: HTMLElement, source: string) {
   const fragment = new mirror.ownerDocument.defaultView!.DocumentFragment();
-  const tokens = /"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_][\w]*|\s+|==|!=|<=|>=|[\s\S]/gu;
+  const tokens = /"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[\p{L}_][\p{L}\p{N}_]*|\s+|==|!=|<=|>=|[\s\S]/gu;
   let previous = '', fieldArgument = false;
   for (const match of source.matchAll(tokens)) {
     const token = match[0];
@@ -19,7 +48,7 @@ function highlightFormula(mirror: HTMLElement, source: string) {
     if (token.startsWith('"')) kind = fieldArgument ? 'field' : 'string';
     else if (/^\d/.test(token)) kind = 'number';
     else if (/^(true|false)$/.test(token)) kind = 'literal';
-    else if (/^[A-Za-z_]/.test(token)) {
+    else if (/^[\p{L}_]/u.test(token)) {
       const next = source.slice(match.index + token.length).trimStart()[0];
       kind = next === '(' ? 'function' : /^(and|or|not)$/.test(token) ? 'operator' : 'variable';
     } else kind = /^[+*/<>=!%-]/.test(token) ? 'operator' : 'punctuation';
@@ -40,7 +69,7 @@ function formulaField(sources: RuleSources, source: string, field: string) {
 
 // Follow literal property references even inside a branch the preview record
 // does not take. A rollup dependency belongs to its relation's target schema.
-function validateDependencies(sources: RuleSources, source: string, field: string, draft: string) {
+export function validateDependencies(sources: RuleSources, source: string, field: string, draft?: string) {
   const visiting = new Set<string>(), done = new Set<string>();
   function visit(sourceId: string, name: string) {
     const id = JSON.stringify([sourceId, name]);
@@ -51,7 +80,7 @@ function validateDependencies(sources: RuleSources, source: string, field: strin
     const spec = schema[name];
     visiting.add(id);
     if (spec.type === 'formula') {
-      const expression = sourceId === source && name === field ? draft : spec.formula?.expression;
+      const expression = sourceId === source && name === field && draft !== undefined ? draft : spec.formula?.expression;
       if (!expression?.trim()) throw Error('请输入公式 · ' + name);
       // Track the destination of a relation through lets and filter so a
       // nested current.prop is checked against its own schema even on empty lists.
@@ -70,13 +99,24 @@ function validateDependencies(sources: RuleSources, source: string, field: strin
           }
           return walk(node.args[node.args.length - 1], local);
         }
-        if (node.name === 'filter' || node.name === 'map' || node.name === 'some') {
+        if (['slice','unique','reverse','first','last','at'].includes(node.name)) {
+          const target = walk(node.args[0], variables);
+          node.args.slice(1).forEach(arg => walk(arg, variables));
+          return target;
+        }
+        if (['filter','map','some','every','find','findIndex','sort'].includes(node.name)) {
           const target = walk(node.args[0], variables);
           const local = new Map(variables);
           local.set('current', target);
           local.set('index', undefined);
-          walk(node.args[1], local);
-          return node.name === 'filter' ? target : undefined;
+          if (node.args[1]) walk(node.args[1], local);
+          return ['filter','find','sort'].includes(node.name) ? target : undefined;
+        }
+        if (node.name==='memberProp') {
+          const target=walk(node.args[0],variables),key=node.args[1];
+          if (!target || key?.kind!=='literal' || typeof key.value!=='string') throw Error('请选择关联记录中的属性');
+          visit(target,key.value);
+          return sources[target].properties[key.value].relation?.data_source_id;
         }
         if (node.name === 'prop' || node.name === 'currentProp') {
           const target = node.name === 'prop' ? sourceId : variables.get('current');
@@ -92,7 +132,8 @@ function validateDependencies(sources: RuleSources, source: string, field: strin
       walk(parseFormula(expression, sourceId === source && name === field), new Map());
     } else if (spec.type === 'rollup' && spec.rollup) {
       const target = schema[spec.rollup.relation_property_name]?.relation?.data_source_id;
-      if (target && sources[target]) visit(target, spec.rollup.rollup_property_name);
+      if (!target || !Object.hasOwn(sources,target)) throw Error('找不到关联数据库');
+      visit(target, spec.rollup.rollup_property_name);
     }
     visiting.delete(id);
     done.add(id);
@@ -123,16 +164,15 @@ export function saveFormula(app: App, rules: TFile, source: string, field: strin
 
 export class FormulaEditor extends Modal {
   private closed = false;
-  constructor(app: App, private rules: TFile, private rowPath: string, private field: string) {super(app);}
+  constructor(app: App, private rules: TFile, private rowPath: string, private field: string, private adding?:NewCalculation, private emptySource?:string) {super(app);}
 
   async onOpen() {
-    this.setTitle('编辑公式 · ' + this.field);
+    this.setTitle((this.adding?'新建公式 · ':'编辑公式 · ') + this.field);
     this.contentEl.addClass('bui-formula-editor');
     try {
       const workspace = await loadRuleWorkspace(this.app, this.rules);
       if (this.closed) return;
-      const row = workspace.rows.get(this.rowPath);
-      if (!row) throw Error('未找到用于预览的记录');
+      const row = editTarget(workspace,this.rowPath,this.field,'formula',this.adding,this.emptySource);
       const original = formulaField(workspace.sources, row.source, this.field).formula?.expression ?? '';
       this.showForm(workspace, row, original);
     } catch (error) {
@@ -156,7 +196,7 @@ export class FormulaEditor extends Modal {
     input.onscroll = syncScroll;
     const title = Object.keys(properties).find(key => properties[key].type === 'title');
     const recordName = title && row.properties[title];
-    const label = typeof recordName === 'string' ? '预览 · ' + recordName : '预览结果';
+    const label = typeof recordName === 'string' ? '预览 · ' + recordName : row.key ? '预览结果' : '空记录预览';
     el.createDiv({text: label});
     const preview = el.createEl('output', {cls: 'bui-formula-preview', attr: {'aria-live': 'polite'}});
     const actions = el.createDiv({cls: 'modal-button-container'});
@@ -209,7 +249,8 @@ export class FormulaEditor extends Modal {
       if (save.disabled) return;
       save.disabled = input.disabled = picker.disabled = true;
       try {
-        await saveFormula(this.app, this.rules, row.source, this.field, original, input.value);
+        if (this.adding) await this.adding.save({type:'formula',formula:{expression:input.value}});
+        else await saveFormula(this.app, this.rules, row.source, this.field, original, input.value);
         this.close();
       } catch (error) {
         input.disabled = picker.disabled = false;
@@ -225,4 +266,111 @@ export class FormulaEditor extends Modal {
     input.setSelectionRange(0, 0);
   }
   onClose() {this.closed = true; this.contentEl.empty();}
+}
+
+export function withRollup(sources:RuleSources, source:string, field:string, draft:Rollup): RuleSources {
+  const db = sources[source], spec = db?.properties[field];
+  if (spec?.type !== 'rollup') throw Error('找不到汇总字段');
+  const relation = db.properties[draft.relation_property_name]?.relation;
+  const target = relation && sources[relation.data_source_id]?.properties[draft.rollup_property_name];
+  if (!target || !rollupMethods(target.type).some(method => draft.function === method)) throw Error('请选择有效的关联、字段和计算方式');
+  const next = {...sources, [source]:{...db, properties:{...db.properties, [field]:{...spec, rollup:draft}}}};
+  validateDependencies(next,source,field);
+  return next;
+}
+
+export function saveRollup(app:App,rules:TFile,source:string,field:string,original:Rollup,draft:Rollup) {
+  return app.vault.process(rules,text => {
+    const config = readRuleDocument(text);
+    if (JSON.stringify(config.sources[source]?.properties[field]?.rollup) !== JSON.stringify(original))
+      throw Error('汇总已在别处修改，请重新打开后再编辑。');
+    config.sources = withRollup(config.sources,source,field,draft);
+    return JSON.stringify(config,null,2)+'\n';
+  });
+}
+
+export class RollupEditor extends Modal {
+  private closed = false;
+  constructor(app: App, private rules:TFile, private rowPath:string, private field:string, private adding?:NewCalculation, private emptySource?:string) {super(app);}
+  async onOpen() {
+    this.setTitle((this.adding?'新建汇总 · ':'编辑汇总 · ') + this.field);
+    this.contentEl.addClass('bui-formula-editor','bui-rollup-editor');
+    try {
+      const workspace = await loadRuleWorkspace(this.app,this.rules);
+      if (this.closed) return;
+      const row = editTarget(workspace,this.rowPath,this.field,'rollup',this.adding,this.emptySource);
+      const rollup = workspace.sources[row.source]?.properties[this.field]?.rollup;
+      if (!rollup) throw Error('缺少原始汇总规则');
+      this.showForm(workspace,row,rollup);
+    } catch (error) {if (!this.closed) this.contentEl.setText(error instanceof Error ? error.message : '读取汇总失败');}
+  }
+  onClose() {this.closed = true; this.contentEl.empty();}
+  private showForm({sources,rows}:Workspace,row:RuleRow,original:Rollup) {
+    const schema = sources[row.source].properties;
+    const select = (name:string) => {
+      const label = this.contentEl.createEl('label');
+      label.createSpan({text:name});
+      return label.createEl('select',{attr:{'aria-label':name}});
+    };
+    const relation = select('关联'), property = select('目标字段'), method = select('计算方式');
+    for (const [key,spec] of Object.entries(schema)) {
+      if (spec.relation && Object.hasOwn(sources,spec.relation.data_source_id))
+        relation.createEl('option',{text:key,value:key});
+    }
+    relation.value = original.relation_property_name;
+    this.contentEl.createDiv({text:'更改将应用于这个数据库的全部记录。', cls:'setting-item-description'});
+    const preview = this.contentEl.createEl('output',{cls:'bui-formula-preview',attr:{'aria-live':'polite'}});
+    const actions = this.contentEl.createDiv({cls:'modal-button-container'});
+    actions.createEl('button',{text:'取消'}).onclick = () => this.close();
+    const save = actions.createEl('button',{text:'保存汇总',cls:'mod-cta'});
+    const draft = ():Rollup => ({relation_property_name:relation.value,rollup_property_name:property.value,function:method.value});
+    const fail = (error:unknown) => {
+      preview.addClass('is-error');
+      preview.setText(error instanceof Error ? error.message : '无法计算');
+      save.disabled = true;
+    };
+    const update = () => {
+      try {
+        const spec = draft();
+        const model = new NotionRuleModel(withRollup(sources,row.source,this.field,spec),[...rows.values()],
+          (ref,from) => resolveRuleLink(this.app,ref,from),true);
+        const result = model.get(row,this.field);
+        preview.removeClass('is-error');
+        preview.empty();
+        preview.createSpan({text:'预览  '});
+        renderRuleValue(preview.createSpan(),result,'（空）');
+        save.disabled = !this.adding && original.function === spec.function && original.rollup_property_name === spec.rollup_property_name &&
+          original.relation_property_name === spec.relation_property_name;
+      } catch (error) {fail(error);}
+    };
+    const target = () => sources[schema[relation.value]?.relation?.data_source_id ?? '']?.properties ?? {};
+    const methods = () => {
+      const prior = method.value || original.function;
+      method.empty();
+      for (const key of rollupMethods(target()[property.value]?.type)) method.createEl('option',{text:rollupNames[key],value:key});
+      if (Array.from(method.options).some(o => o.value === prior)) method.value = prior;
+      update();
+    };
+    const fields = () => {
+      const prior = property.value || original.rollup_property_name;
+      property.empty();
+      const keys = Object.keys(target());
+      for (const name of keys) property.createEl('option',{text:name,value:name});
+      if (keys.includes(prior)) property.value = prior;
+      methods();
+    };
+    relation.onchange = fields;
+    property.onchange = methods;
+    method.onchange = update;
+    save.onclick = async () => {
+      if (save.disabled) return;
+      save.disabled = property.disabled = relation.disabled = method.disabled = true;
+      try {
+        if (this.adding) await this.adding.save({type:'rollup',rollup:draft()});
+        else await saveRollup(this.app,this.rules,row.source,this.field,original,draft());
+        this.close();
+      } catch (error) {property.disabled = relation.disabled = method.disabled = false; fail(error);}
+    };
+    fields();
+  }
 }

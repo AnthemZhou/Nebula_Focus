@@ -9,7 +9,7 @@ function fixture() {
   const m={exports:{}};new Function('require','module','exports',code)(()=>({setIcon:(el,icon)=>el.dataset.icon=icon}),m,m.exports);
   let dock;
   const controller={state:{draft:'',busy:false,attachments:[]},config:{imageInput:true},setDraft(value){this.state.draft=value;dock?.render();},
-    open(){actions.push('open');},openSettings(){actions.push('settings');},send(){actions.push(['send',this.state.draft]);return Promise.resolve();},
+    open(){actions.push('open');},openSettings(){actions.push('settings');},send(origin){actions.push(['send',this.state.draft,origin]);return Promise.resolve();},
     cancel(){actions.push('cancel');},addFiles(files){this.state.attachments.push(...files);actions.push('files');}};
   dock=new m.exports.MobileAssistantDock(host,controller);
   const input=doc.querySelector('textarea'), send=doc.querySelector('.bui-ai-dock-send');
@@ -26,7 +26,7 @@ test('mobile composer shares a draft, sends explicitly and never sends while IME
     f.input.dispatchEvent(new f.win.CompositionEvent('compositionend'));
     assert.equal(f.controller.state.draft,'报销');assert.equal(f.send.disabled,false);
     f.enter({});assert.deepEqual(f.actions,[],'plain Enter remains a newline');
-    f.enter({metaKey:true});assert.deepEqual(f.actions,['open',['send','报销']]);
+    f.enter({metaKey:true});assert.deepEqual(f.actions,[['send','报销','dock']]);
     f.controller.state.busy=true;f.dock.render();assert.equal(f.input.disabled,true);
     f.send.click();assert.equal(f.actions.at(-1),'cancel');
   }finally{f.close();}
@@ -45,13 +45,13 @@ test('attachment menu retains native page controls and unmount restores their or
     f.dock.destroy();assert.equal(f.host.className,'mobile-navbar');assert.equal(native.parentElement,f.host);assert.equal(f.doc.querySelector('.bui-ai-dock'),null);
   }finally{f.close();}
 });
-test('choosing screenshots opens the existing chat with the same draft and attachments',()=>{
+test('choosing screenshots stays on the page with the same draft and attachments',()=>{
   const f=fixture();try {
     f.controller.setDraft('补上发票');const picker=f.doc.querySelector('input[type=file]');
     Object.defineProperty(picker,'files',{value:[new f.win.File(['image'],'receipt.png',{type:'image/png'})]});
     picker.dispatchEvent(new f.win.Event('change'));
     assert.equal(f.controller.state.draft,'补上发票');assert.equal(f.controller.state.attachments.length,1);
-    assert.deepEqual(f.actions,['files','open']);assert.equal(f.actions.some(a=>Array.isArray(a)&&a[0]==='send'),false);
+    assert.deepEqual(f.actions,['files']);assert.equal(f.actions.some(a=>Array.isArray(a)&&a[0]==='send'),false);
   }finally{f.close();}
 });
 
@@ -148,4 +148,40 @@ test('phone draft grows, shrinks and keeps its selection in older webviews',()=>
     f.controller.setDraft('');assert.equal(f.input.style.getPropertyValue('--bui-draft-height'),'');
     assert.equal(f.actions.length,0);
   }finally{f.close();}
+});
+
+test('drawer motion has no independent easing during a swipe or when the page returns', async () => {
+  const f = fixture();
+  try {
+    const dock = f.doc.querySelector('.bui-ai-dock-host');
+    const style = f.doc.createElement('style');
+    f.doc.body.className = 'bui-enabled is-phone';
+    style.textContent = require('node:fs').readFileSync('styles.css', 'utf8'); f.doc.head.append(style);
+    f.host.classList.add('is-sliding-sidebar');
+    f.host.style.transition = 'transform .3s ease-out';
+    for (const offset of [215, 88, 12]) {
+      f.host.style.transform = 'translateX(' + offset + 'px)';
+      await Promise.resolve();
+      assert.equal(dock.style.transform, f.host.style.transform);
+      assert.equal(dock.style.transition, 'none');
+    }
+    f.host.classList.remove('is-sliding-sidebar'); f.host.style.transform = '';
+    await Promise.resolve();
+    assert.equal(dock.style.transform, '');
+    assert.equal(f.win.getComputedStyle(dock).transition, 'none');
+  } finally { f.close(); }
+});
+
+test('a screenshot can be reviewed and removed directly from the dock', () => {
+  const f = fixture();
+  try {
+    const item = {file: {name:'photo.png'}, preview:'blob:test'};
+    f.controller.state.attachments.push(item);
+    f.controller.removeAttachment = value => {assert.equal(value, item); f.controller.state.attachments = []; f.dock.render();};
+    f.dock.render();
+    assert.equal(f.doc.querySelector('img').alt, 'photo.png');
+    f.doc.querySelector('.bui-ai-attachment button').click();
+    assert.equal(f.doc.querySelector('img'), null);
+    assert.deepEqual(f.actions, []);
+  } finally {f.close();}
 });

@@ -121,6 +121,47 @@ def title_key(schema):
     return next((key for key, prop in schema.items() if prop.get("type") == "title"), None)
 
 
+def local_rules(sources):
+    """Only restore executable definitions that the supplied schema actually contains."""
+    result, live = {}, 0
+    for sid, source in sources.items():
+        properties = {}
+        for key, raw in source["schema"].items():
+            kind = raw.get("type", "unknown").replace("-", "_")
+            prop = {"type": kind}
+            if kind == "relation":
+                relation = raw.get("relation") or raw
+                target = relation.get("data_source_id") or relation.get("dataSourceUrl") or raw.get("dataSourceUrl")
+                if target:
+                    prop["relation"] = {"data_source_id": identifier(target.strip("{}"))}
+                    inverse = (relation.get("dual_property") or {}).get("synced_property_name")
+                    if inverse and relation.get("type") != "single_property":
+                        prop["relation"]["dual_property"] = {"synced_property_name": inverse}
+            elif kind == "formula":
+                expr = raw.get("formula")
+                expression = expr.get("expression") if isinstance(expr, dict) else None
+                if isinstance(expression, str) and expression.strip():
+                    prop["formula"] = {"expression": expression}
+                    live += 1
+                else:
+                    prop["type"] = "snapshot"
+            elif kind == "rollup":
+                spec = raw.get("rollup")
+                keys = ("relation_property_name", "rollup_property_name", "function")
+                if isinstance(spec, dict) and all(isinstance(spec.get(k), str) and spec[k] for k in keys):
+                    prop["rollup"] = {k: spec[k] for k in keys}
+                    live += 1
+                else:
+                    prop["type"] = "snapshot"
+            elif kind == "number" and isinstance(raw.get("number"), dict) and isinstance(raw["number"].get("format"), str):
+                prop["numberFormat"] = raw["number"]["format"]
+            elif kind == "date" and raw.get("nf_datetime"):
+                prop["nf_datetime"] = True
+            properties[key] = prop
+        result[sid] = {"name": source["name"], "folder": "Records/" + sid, "properties": properties}
+    return {"version": 1, "autoRefresh": True, "sources": result} if live else None
+
+
 def safe_target(root, relative):
     path = PurePosixPath(relative)
     if path.is_absolute() or not path.parts or any(part in ("", ".", "..") for part in path.parts):
@@ -435,11 +476,15 @@ class Importer:
                 name = f"Views/{identifier(database['id'])}.base"
                 if name in self.files:
                     raise ValueError("Duplicate workspace view database: " + database["id"])
-                views = make_base(database["views"], schemas, self.folder, identifier, paths, workspace["nativeViews"])
+                views = make_base(database["views"], schemas, self.folder, identifier, paths, workspace["nativeViews"],
+                                  f"{self.folder}/{name}")
                 self.add(name, canonical(views))
                 workspace_links.append(f"- [[{self.folder}/{name}|{database['name']}]]")
         self.add("schema.json", canonical({"formatVersion": FORMAT_VERSION, "sources": {
             key: {"name": source["name"], "schema": source["schema"]} for key, source in self.sources.items()}}))
+        rules = local_rules(self.sources)
+        if rules:
+            self.add("nebula-notion-rules.json", canonical(rules))
         raw = canonical(self.bundle)
         snapshot_hash = digest(raw.encode("utf-8"))
         self.add(f"_source/{snapshot_hash}.json", raw)
@@ -451,7 +496,8 @@ class Importer:
         lines = ["# Notion 关联数据备份", "", f"采集时间：{self.bundle['snapshotAt']}", "",
                  "这是本次明确采集的记录快照，并不声明覆盖整个 Notion 工作区。",
                  "数字字段保留原始数值，关联记录使用本地链接。原文与属性原始结果保留在 `_source`，AI 可通过 `index.json` 的稳定 ID 查找记录。",
-                 "公式和汇总只保留采集到的结果；`nf_snapshot_fields` 标记快照字段，`nf_unavailable_fields` 标记未取得结果的字段。未提供计算规则时，保留原始结果。",
+                 ("已从字段定义生成本地公式和汇总规则，启用 Nebula Focus 后自动更新。缺少定义的字段保留原始结果。" if rules else
+                  "未提供可执行的计算规则。公式和汇总保留原始结果。`nf_snapshot_fields` 标记快照字段，`nf_unavailable_fields` 标记未取得结果的字段。"),
                  "", "## 数据表", ""]
         for source in self.sources.values():
             lines.append(f"- [[{self.folder}/Bases/{source['id']}.base|{source['name']}]]（{len(source['rows'])} 条）")

@@ -7,7 +7,9 @@ import type {RightWorkspaceController} from './right-workspace';
 import type {RibbonController} from './ribbon-controller';
 import type {RemindersController} from './reminders';
 import {SidebarSearchModal} from './sidebar-search';
-import {PageNode, PageSort, PageTreeSettings, buildPageTree, filterPages, flattenPages, readPageTreeSettings,
+import {indexSidebarNodes, pageParents, pageLocation, type SearchScope} from './sidebar-catalog';
+import {SidebarViewport} from './sidebar-viewport';
+import {PageNode, PageSort, PageTreeSettings, type PageSection, sectionLabels, buildPageTree, flattenPages, readPageTreeSettings,
   importedPageLabel, pageOrderGroup, pageSortLabels, remapPageSettings, reorderPages, sourceId, validPageName} from './page-tree';
 
 export const PAGE_SIDEBAR_TYPE = 'nebula-pages';
@@ -15,6 +17,11 @@ let nextViewId = 0;
 type PageNavigationState = {query: string; scroll: number; expanded: string[]; mobileQuery?: string};
 type SuspendedPage = {state: ViewState; navigation?: PageNavigationState};
 type SortSelection = Pick<PageTreeSettings, 'sort' | 'sortBeforeRecent'>;
+type Disclosure = {reset: boolean; folders: Map<string,boolean>; sections: Map<PageSection,boolean>};
+
+function sectionFor(node: PageNode): PageSection {
+  return node.kind === 'database' ? 'databases' : node.folderPath ? 'projects' : 'pages';
+}
 
 function activityStamp(time: Date, today: Date) {
   if (time.toDateString() === today.toDateString()) return time.toTimeString().slice(0, 5);
@@ -29,6 +36,7 @@ export class PageSidebar extends Component {
   ribbon?: RibbonController;
   assistant?: RecordingAssistant;
   openReminders?: () => Promise<void>;
+  createCalculatedBase?: import('./notion-new-base').NewBase;
   reminderName?: () => string;
   renameReminders?: () => void;
   onCatalogChange?: () => void;
@@ -36,6 +44,7 @@ export class PageSidebar extends Component {
   readonly views = new Set<PageSidebarView>();
   private writes: Promise<unknown> = Promise.resolve();
   private pendingSort?: SortSelection;
+  private pendingDisclosure?: Disclosure;
   private timer = 0;
   private startupTimer = 0;
   private stopped = false;
@@ -313,6 +322,55 @@ export class PageSidebar extends Component {
     return saved;
   }
 
+  isExpanded(id: string, temporary: boolean) {
+    const pending = this.pendingDisclosure;
+    return pending?.folders.get(id) ?? (!pending?.reset && (temporary || this.settings.expanded.includes(id)));
+  }
+
+  sectionOpen(section: PageSection) {
+    return this.pendingDisclosure?.sections.get(section) ?? !this.settings.collapsedSections?.includes(section);
+  }
+
+  /** Disclosure is a view preference. Apply it before storage, without
+   * invalidating the full metadata index. A newer tap supersedes a queued
+   * one, and unrelated changes in the settings queue are merged at commit. */
+  async disclose(action: {id:string; open:boolean} | {section:PageSection; open:boolean} | {reset:true}) {
+    if (!this.isEnabled) return false;
+    const previous = this.pendingDisclosure;
+    const pending: Disclosure = {
+      reset: 'reset' in action || !!previous?.reset,
+      folders: new Map('reset' in action ? undefined : previous?.folders),
+      sections: new Map(previous?.sections),
+    };
+    if ('id' in action) pending.folders.set(action.id,action.open);
+    if ('section' in action) pending.sections.set(action.section,action.open);
+    this.pendingDisclosure = pending;
+    this.refresh();
+    const saved = await this.update(state => {
+      if (this.pendingDisclosure !== pending) return null;
+      const expanded = new Set(pending.reset ? [] : state.expanded);
+      const collapsed = new Set(state.collapsedSections);
+      for (const [id,open] of pending.folders) {
+        if (open) expanded.add(id);
+        else expanded.delete(id);
+      }
+      for (const [key,open] of pending.sections) {
+        if (open) collapsed.delete(key);
+        else collapsed.add(key);
+      }
+      const sections = state.collapsedSections ?? [];
+      if (expanded.size === state.expanded.length && state.expanded.every(id => expanded.has(id)) &&
+          collapsed.size === sections.length && sections.every(key => collapsed.has(key))) return null;
+      return {...state, expanded: [...expanded], collapsedSections: [...collapsed]};
+    }, false);
+    if (this.pendingDisclosure === pending) {
+      this.pendingDisclosure = undefined;
+      if (saved) for (const view of this.views) view.confirmDisclosure(pending);
+      else if (!this.stopped) this.refresh();
+    }
+    return saved;
+  }
+
   update(change: (settings: PageTreeSettings) => PageTreeSettings | null, refresh = true): Promise<boolean> {
     const write = this.writes.then(async () => {
       if (this.stopped) return false;
@@ -368,12 +426,20 @@ export class PageSidebar extends Component {
     return folderPath;
   }
 
-  promptCreate(kind: 'database' | 'folder', parent?: PageNode) {
-    if (!this.isEnabled) return;
+  promptCreate(kind: 'database' | 'folder', parent?: PageNode, calculated=false) {
+    if (this.stopped || (!this.isEnabled && !calculated)) return;
     const modal = new Modal(this.app);
     const label = kind === 'database' ? '数据库' : '文件夹';
     modal.setTitle('新建' + label);
     const input = modal.contentEl.createEl('input', {type:'text', attr:{'aria-label':label + '名称', placeholder:label + '名称'}});
+    let local:HTMLInputElement|undefined;
+    if (kind==='database' && this.createCalculatedBase) {
+      const option=modal.contentEl.createEl('label',{cls:'nf-auto-option'});
+      local=option.createEl('input',{type:'checkbox'});
+      local.checked=calculated;
+      option.createSpan({text:'带本地计算、看板、画廊、列表和动态'});
+      modal.contentEl.createEl('p',{cls:'setting-item-description',text:'勾选后可添加公式与汇总。新规则默认自动更新笔记属性，已有规则沿用原设置。'});
+    }
     const status = modal.contentEl.createDiv({attr:{role:'status'}});
     const actions = modal.contentEl.createDiv({cls:'modal-button-container'});
     actions.createEl('button',{text:'取消'}).onclick = () => modal.close();
@@ -388,9 +454,11 @@ export class PageSidebar extends Component {
         const vault = this.app.vault;
         if (vault.getAbstractFileByPath(path) || (kind === 'database' && vault.getAbstractFileByPath(path + '.base'))) throw Error('这个位置已存在同名项目');
         const created = await vault.createFolder(path);
+        let database:TFile|undefined;
         if (kind === 'database') {
           try {
-            await vault.create(path + '.base', JSON.stringify({filters:{and:['file.ext == "md"', 'file.folder == ' + JSON.stringify(path)]},
+            if (local?.checked && this.createCalculatedBase) database=await this.createCalculatedBase(path);
+            else await vault.create(path + '.base', JSON.stringify({filters:{and:['file.ext == "md"', 'file.folder == ' + JSON.stringify(path)]},
               views:[{type:'table', name, order:['file.name'], nebulaRecords:{folder:path}}]}, null, 2) + '\n');
           } catch (error) {
             if (!created.children.length && vault.getAbstractFileByPath(path) === created) await this.app.fileManager.trashFile(created);
@@ -399,6 +467,7 @@ export class PageSidebar extends Component {
         }
         this.treeCache = undefined;
         modal.close();
+        if (database) void this.app.workspace.getLeaf('tab').openFile(database);
         if (folder) await this.update(state => ({...state,expanded:[...new Set([...state.expanded,folder])]}));
         this.refresh();
       } catch (error) {status.setText(error instanceof Error ? error.message : '创建失败'); save.disabled = false;}
@@ -454,15 +523,22 @@ export class PageSidebar extends Component {
 }
 
 export class PageSidebarView extends ItemView {
-  private search!: HTMLInputElement;
   private activityButton!: HTMLButtonElement;
+  private databaseButton!: HTMLButtonElement;
+  private databaseCount!: HTMLSpanElement;
+  private locateButton!: HTMLButtonElement;
+  private collapseButton!: HTMLButtonElement;
+  private navigator!: HTMLElement;
   private treeEl!: HTMLElement;
   private favoritesEl!: HTMLElement;
   private scrollEl!: HTMLElement;
   private liveEl!: HTMLElement;
   private nodes: PageNode[] = [];
   private nodeIndex = new Map<string, PageNode>();
-  private rows: {node: PageNode; el: HTMLElement}[] = [];
+  private rows: PageNode[] = [];
+  private rowElements = new Map<string, HTMLElement>();
+  private viewport!: SidebarViewport;
+  private tabStop?: string;
   private pageIcons = new Map<string, HTMLElement[]>();
   private pointerDrag?: {pointerId: number; source: PageNode; row: HTMLElement; x: number; y: number; pinned: boolean;
     active: boolean; target?: PageNode; after: boolean};
@@ -495,15 +571,6 @@ export class PageSidebarView extends ItemView {
     this.contentEl.replaceChildren();
     this.contentEl.classList.add('bui-page-sidebar');
     const toolbar = this.contentEl.createDiv({cls: 'bui-pages-toolbar'});
-    this.search = this.contentEl.createEl('input');
-    this.search.remove();
-    this.search.type = 'search'; this.search.placeholder = '搜索页面…';
-    this.search.setAttribute('aria-label', '搜索页面');
-    this.search.addEventListener('input', () => this.render());
-    this.search.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {this.search.value = ''; this.render();}
-      if (event.key === 'ArrowDown') {event.preventDefault(); this.rows[0]?.el.focus();}
-    });
     if (Platform.isMobileApp) {
       toolbar.classList.add('bui-pages-mobile-header');
       toolbar.createSpan({cls: 'bui-pages-vault-name', text: this.app.vault.getName()});
@@ -543,7 +610,10 @@ export class PageSidebarView extends ItemView {
         menu.showAtPosition({x: event.clientX, y: event.clientY});
       });
     }
+    this.renderNavigator();
     this.scrollEl = this.contentEl.createDiv({cls: 'bui-pages-scroll'});
+    this.viewport = new SidebarViewport(this.scrollEl, node => node.id === this.tabStop ||
+      node.id === this.activeEntry?.id || node.id === this.pointerDrag?.source.id);
     this.favoritesEl = this.scrollEl.createDiv({cls: 'bui-pages-favorites'});
     this.treeEl = this.scrollEl.createDiv({cls: 'bui-pages-tree', attr: {role: 'tree'}});
     if (Platform.isMobileApp) {
@@ -559,6 +629,8 @@ export class PageSidebarView extends ItemView {
 
   async onClose() {
     this.pageIcons.clear();
+    this.viewport?.clear(true); this.rowElements.clear(); this.rows = [];
+    this.nodes = []; this.nodeIndex.clear(); this.tabStop = undefined;
     this.cancelDrag(); this.stopTitleMotions();
     this.restoreMobileSettings();
     this.searchModal?.close(); this.searchModal = undefined;
@@ -569,6 +641,76 @@ export class PageSidebarView extends ItemView {
     const create = host.createEl('button', {cls: 'bui-pages-create'});
     setIcon(create.createSpan(), 'square-pen'); create.createSpan({text: '新建页面'});
     create.addEventListener('click', event => {if (event.detail < 2) void this.sidebar.createPage();});
+  }
+
+  private renderNavigator() {
+    const bar = this.navigator = this.contentEl.createDiv({cls:'bui-pages-navigator',attr:{role:'group'}});
+    this.nameWithoutTooltip(bar,'页面导航');
+    const databases = this.databaseButton = bar.createEl('button',{cls:'bui-pages-databases',attr:{type:'button'}});
+    setIcon(databases.createSpan(),'table-2');
+    databases.createSpan({text:'数据库'});
+    this.databaseCount = databases.createSpan({cls:'bui-pages-count'});
+    setIcon(databases.createSpan(),'chevron-right');
+    databases.addEventListener('click', () => this.openSearch({kind:'databases'}));
+    bar.createSpan({cls:'bui-pages-nav-caption',text:'目录'});
+    this.locateButton = this.iconButton(bar,'locate-fixed','定位当前页面', () => {
+      const path = this.currentPagePath();
+      const node = path && this.nodeIndex.get(path);
+      if (node) this.locate(node);
+    });
+    this.locateButton.classList.add('bui-pages-locate');
+    this.collapseButton = this.iconButton(bar,'list-collapse','全部收起', () => {
+      void this.sidebar.disclose({reset:true});
+      this.scrollEl.scrollTop = 0;
+    });
+    this.collapseButton.classList.add('bui-pages-collapse');
+    const options = this.iconButton(bar,'ellipsis','侧栏选项', event => this.options(this.position(event)));
+    options.classList.add('bui-pages-options');
+    options.setAttribute('aria-haspopup','menu');
+  }
+
+  private position(event: MouseEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return {clientX: box.left, clientY: box.bottom};
+  }
+
+  private locate(node: PageNode, expand = false) {
+    const parents = pageParents(node,this.nodeIndex);
+    const section = sectionFor(parents[0] ?? node);
+    for (const parent of parents) this.transientExpanded.add(parent.id);
+    if (expand && node.children.length) this.transientExpanded.add(node.id);
+    if (node.filePath === this.currentPagePath() && node.filePath) {
+      this.lastOpenedEntry = {path:node.filePath,id:node.id,favorite:false};
+    }
+    if (!this.sidebar.sectionOpen(section)) void this.sidebar.disclose({section,open:true});
+    else this.render();
+    const row = this.mounted(node.id);
+    if (!row) return;
+    this.showRow(row);
+    row.focus({preventScroll:true});
+    this.liveEl.textContent = '已定位到 ' + pageLocation([...parents,node],false);
+  }
+
+  private groupHeading(host: HTMLElement, key: PageSection, count: number) {
+    const open = this.sidebar.sectionOpen(key);
+    const heading = host.createDiv({cls:'bui-pages-section',attr:{role:'presentation'}});
+    const button = heading.createEl('button',{cls:'bui-pages-section-toggle',
+      attr:{type:'button', 'aria-expanded':String(open),'data-group':key}});
+    setIcon(button.createSpan({attr:{'aria-hidden':'true'}}),'chevron-right');
+    const label = button.createSpan({text:sectionLabels[key]});
+    label.id = `bui-pages-group-${this.viewId}-${key}`;
+    host.setAttribute('aria-labelledby',label.id);
+    button.createSpan({cls:'bui-pages-count',text:String(count)});
+    const list = host.createDiv({cls:'bui-pages-section-list',attr:{role:'presentation'}});
+    list.id = label.id + '-list';
+    button.setAttribute('aria-controls', list.id);
+    list.hidden = !open;
+    button.addEventListener('click',() => {
+      const focused = button.ownerDocument.activeElement === button;
+      void this.sidebar.disclose({section:key,open:!open});
+      if (focused) this.scrollEl.querySelector<HTMLElement>(`[data-group="${key}"]`)?.focus({preventScroll:true});
+    });
+    return open ? list : undefined;
   }
 
   private prepareMobileSettings(slot: HTMLElement) {
@@ -596,14 +738,14 @@ export class PageSidebarView extends ItemView {
   }
 
   captureNavigation(): PageNavigationState {
-    return {query: this.search?.value ?? '', scroll: this.scrollEl?.scrollTop ?? 0, expanded: [...this.transientExpanded],
+    return {query: '', scroll: this.scrollEl?.scrollTop ?? 0, expanded: [...this.transientExpanded],
       ...(this.mobileSearchQuery ? {mobileQuery: this.mobileSearchQuery} : {})};
   }
   restoreNavigation(state: PageNavigationState) {
     if (this.closed || !this.treeEl) return;
     // The old inline filter no longer has a visible field. Keep its query in
     // the unified finder, never as an invisible filter on the restored tree.
-    this.search.value = ''; this.transientExpanded = new Set(state.expanded);
+    this.transientExpanded = new Set(state.expanded);
     this.mobileSearchQuery = state.mobileQuery ?? state.query;
     this.render(); this.scrollEl.scrollTop = state.scroll;
   }
@@ -640,11 +782,13 @@ export class PageSidebarView extends ItemView {
     const nodes = this.sidebar.tree();
     if (nodes === this.nodes) return false;
     this.nodes = nodes;
-    this.nodeIndex.clear();
-    for (const node of flattenPages(nodes)) {
-      this.nodeIndex.set(node.id, node);
-      if (node.filePath && node.filePath !== node.id) this.nodeIndex.set(node.filePath, node);
-    }
+    const all = flattenPages(nodes);
+    this.nodeIndex = indexSidebarNodes(all);
+    const databases = all.filter(node => node.kind === 'database' && node.filePath).length;
+    this.databaseButton.hidden = !databases;
+    this.databaseCount.textContent = String(databases);
+    this.navigator.classList.toggle('has-databases',!!databases);
+    for (const id of this.transientExpanded) if (!this.nodeIndex.has(id)) this.transientExpanded.delete(id);
     return true;
   }
 
@@ -652,38 +796,73 @@ export class PageSidebarView extends ItemView {
     if (this.closed || !this.treeEl || !this.sidebar.isEnabled) return;
     this.highlightedPath = path;
     let render = this.syncTree();
-    let node = path ? this.nodeIndex.get(path) : undefined;
-    while (node) {
-      const parent = this.nodeIndex.get(node.parent);
-      if (!parent) break;
+    const node = path ? this.nodeIndex.get(path) : undefined;
+    this.locateButton.disabled = !node;
+    if (node) for (const parent of pageParents(node,this.nodeIndex)) {
       if (!this.expanded(parent)) render = true;
-      this.transientExpanded.add(parent.id); node = parent;
+      this.transientExpanded.add(parent.id);
     }
     if (render) this.render();
-    else this.selectVisible(path);
+    this.selectVisible(path);
+    this.revealSelection();
+  }
+
+  private mounted(id?: string) {
+    if (!id) return;
+    this.viewport.ensure(id);
+    return this.rowElements.get(id);
+  }
+
+  private setTabStop(row: HTMLElement) {
+    if (this.tabStop && this.tabStop !== row.dataset.id) {
+      const old = this.rowElements.get(this.tabStop);
+      if (old) old.tabIndex = -1;
+    }
+    row.tabIndex = 0;
+    this.tabStop = row.dataset.id;
+  }
+
+  private revealSelection() {
+    const selected = this.activeEntry;
+    if (!selected) return;
+    const target = selected.favorite ? this.favoritesEl.querySelector<HTMLElement>('.bui-page-favorite.is-active') :
+      this.mounted(selected.id);
+    if (target) this.showRow(target);
+  }
+
+  private showRow(target: HTMLElement) {
+    // Do not move the editor, the outer drawer or another split while
+    // revealing a result. Adjust only this tree's scroll position.
+    const frame = this.scrollEl.getBoundingClientRect();
+    if (!frame.height) return;
+    const row = target.getBoundingClientRect();
+    const footer = this.contentEl.querySelector('.bui-pages-mobile-footer')?.getBoundingClientRect();
+    const bottom = footer?.height ? Math.min(frame.bottom, footer.top) : frame.bottom;
+    if (row.top >= frame.top && row.bottom <= bottom) return;
+    const inset = Math.min(92, Math.max(0,(bottom - frame.top - row.height) / 3));
+    this.scrollEl.scrollTop += row.top - frame.top - inset;
   }
 
   private selectVisible(path?: string) {
     const current = this.lastOpenedEntry?.path === path ? this.lastOpenedEntry : undefined;
     const pinned = [...this.favoritesEl.querySelectorAll<HTMLElement>('.bui-page-favorite')];
-    const visible = path ? this.rows.find(r => r.node.filePath === path) : undefined;
     const node = path ? this.nodeIndex.get(path) : undefined;
+    const visible = node && this.mounted(node.id);
     const inFavorites = !!node && (current?.favorite ?? true) && pinned.some(r => r.dataset.id === node.id);
-    const id = inFavorites ? node.id : visible?.node.id;
+    const id = inFavorites ? node.id : visible?.dataset.id;
     const previous = this.activeEntry;
     this.activeEntry = id ? {id, favorite:inFavorites} : undefined;
     if (previous && !previous.favorite && (inFavorites || previous.id !== id)) {
-      const old = this.rows.find(r => r.node.id === previous.id)?.el;
+      const old = this.rowElements.get(previous.id);
       old?.classList.remove('is-active');
       old?.setAttribute('aria-selected', 'false');
     }
     if (visible && !inFavorites) {
-      visible.el.classList.add('is-active');
-      visible.el.setAttribute('aria-selected', 'true');
+      visible.classList.add('is-active');
+      visible.setAttribute('aria-selected', 'true');
     }
     if (visible && !this.treeEl.contains(this.contentEl.ownerDocument.activeElement)) {
-      const old = this.treeEl.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
-      if (old !== visible.el) {if (old) old.tabIndex = -1; visible.el.tabIndex = 0;}
+      this.setTabStop(visible);
     }
     for (const row of pinned) {
       const selected = inFavorites && row.dataset.id === id;
@@ -703,105 +882,133 @@ export class PageSidebarView extends ItemView {
     const focusId = focused && this.treeEl.contains(focused) ? focused.dataset.id : undefined;
     const scroll = this.scrollEl.scrollTop;
     this.syncTree();
-    const query = this.search.value.trim();
-    const visible = filterPages(this.nodes, query);
-    const favorites = query ? [] : this.favoriteNodes();
+    const visible = this.nodes;
+    const favorites = this.favoriteNodes();
     const activePath = this.currentPagePath();
     const current = activePath && this.lastOpenedEntry?.path === activePath ? this.lastOpenedEntry : undefined;
-    const pinnedActive = activePath ? favorites.find(node => node.filePath === activePath) : undefined;
-    let treeActive = activePath ? this.nodeIndex.get(activePath) : undefined;
-    if (treeActive && query) treeActive = flattenPages(visible).find(node => node.filePath === activePath);
+    const pinnedActive = activePath && this.sidebar.sectionOpen('favorites') ? favorites.find(node => node.filePath === activePath) : undefined;
+    const treeActive = activePath ? this.nodeIndex.get(activePath) : undefined;
+    this.locateButton.disabled = !treeActive;
     const currentExists = current && (current.favorite ? pinnedActive : treeActive)?.id === current.id;
     // A pinned shortcut and its original row refer to one page. Only the
     // successful navigation source is selected, never both copies at once.
     this.activeEntry = currentExists ? {id: current.id, favorite: current.favorite}
       : pinnedActive ? {id: pinnedActive.id, favorite: true} : treeActive ? {id: treeActive.id, favorite: false} : undefined;
     this.favoritesEl.replaceChildren();
-    if (!query) {
-      if (favorites.length) {
-        this.favoritesEl.createDiv({cls: 'bui-pages-section', text: '置顶'});
-        for (const node of favorites) this.renderFavorite(node);
-      }
-    }
+    if (favorites.length) {
+      const list = this.groupHeading(this.favoritesEl, 'favorites', favorites.length);
+      if (list) for (const node of favorites) this.renderFavorite(list,node);
+    } else this.favoritesEl.removeAttribute('aria-labelledby');
+    this.viewport.clear();
+    this.rowElements.clear(); this.tabStop = focusId;
     this.treeEl.replaceChildren(); this.nameWithoutTooltip(this.treeEl, '页面'); this.rows = [];
-    const projects = visible.filter(node => !!node.folderPath && node.kind !== 'database'), databases = visible.filter(node => node.kind === 'database'), pages = visible.filter(node => !node.folderPath && node.kind !== 'database');
-    for (const [label, nodes] of [['项目', projects], ['Database', databases], ['页面', pages]] as const) {
+    for (const key of ['projects','databases','pages'] as const) {
+      const nodes = visible.filter(node => sectionFor(node) === key);
       if (!nodes.length) continue;
       const section = this.treeEl.createDiv({cls: 'bui-pages-group', attr: {role: 'group'}});
-      const heading = section.createDiv({cls: 'bui-pages-section', attr: {role: 'presentation'}});
-      const headingLabel = heading.createSpan({text: label});
-      headingLabel.id = `bui-pages-group-${this.viewId}-${label}`;
-      section.setAttribute('aria-labelledby', headingLabel.id);
-      heading.createSpan({cls: 'bui-pages-count', text: String(nodes.length)});
-      if (label === '项目') this.iconButton(heading, 'list-collapse', '全部收起', () => {
-        this.search.value = ''; this.transientExpanded.clear();
-        void this.sidebar.update(state => ({...state, expanded: []}));
-      });
-      this.renderNodes(nodes, section, 0, !!query);
+      const list = this.groupHeading(section,key,nodes.length);
+      if (list) this.renderNodes(nodes, list, 0);
     }
-    if (!visible.length) this.treeEl.createDiv({cls: 'bui-pages-empty', text: query ? '没有找到匹配的页面' : '从一个新页面开始'});
-    const tabbable = this.rows.find(row => row.node.id === focusId) ?? (activePath ? this.rows.find(row => row.node.filePath === activePath) : undefined) ?? this.rows[0];
-    for (const row of this.rows) row.el.tabIndex = row === tabbable ? 0 : -1;
-    if (focusId) tabbable?.el.focus({preventScroll: true});
+    this.collapseButton.disabled = !this.rows.some(node => node.children.length && this.expanded(node));
+    if (!visible.length) this.treeEl.createDiv({cls: 'bui-pages-empty', text: '从一个新页面开始'});
+    const tabbable = this.mounted(focusId) ?? this.mounted(treeActive?.id) ?? this.mounted(this.rows[0]?.id);
+    if (tabbable) this.setTabStop(tabbable);
+    if (focusId) tabbable?.focus({preventScroll: true});
     this.scrollEl.scrollTop = scroll;
   }
 
-  private expanded(node: PageNode) {return this.sidebar.settings.expanded.includes(node.id) || this.transientExpanded.has(node.id);}
+  private expanded(node: PageNode) {return this.sidebar.isExpanded(node.id,this.transientExpanded.has(node.id));}
 
-  private renderNodes(nodes: PageNode[], host: HTMLElement, depth: number, searching: boolean, today = new Date()) {
-    nodes.forEach((node, index) => {
-      const item = host.createDiv({cls: 'bui-page-item', attr: {role: 'none'}});
-      const row = item.createDiv({cls: 'bui-page-row', attr: {role: 'treeitem', 'aria-level': String(depth + 1),
-        'aria-posinset': String(index + 1), 'aria-setsize': String(nodes.length)}});
-      row.dataset.id = node.id;
-      row.style.setProperty('--page-depth', String(depth));
-      row.setAttribute('aria-description', node.filePath ?? node.folderPath ?? node.title);
-      const isActive = this.activeEntry?.id === node.id && !this.activeEntry.favorite;
-      row.classList.toggle('is-active', isActive); row.setAttribute('aria-selected', String(isActive));
-      const hasChildren = node.children.length > 0;
-      const expanded = searching || this.expanded(node);
-      if (hasChildren) row.setAttribute('aria-expanded', String(expanded));
-      if (hasChildren) {
-        const disclosure = row.createEl('button', {cls: 'bui-page-disclosure', attr: {tabindex: '-1'}});
-        setIcon(disclosure, 'chevron-right'); disclosure.classList.toggle('is-expanded', expanded);
-        this.nameWithoutTooltip(disclosure, expanded ? '收起 ' + node.title : '展开 ' + node.title);
-        disclosure.addEventListener('click', event => {event.stopPropagation(); if (!searching) this.toggle(node);});
-        if (searching) disclosure.disabled = true;
-      }
-      this.renderNodeIcon(row, node);
-      const title = this.renderTitle(row, node.title);
-      row.setAttribute('aria-labelledby', title.id);
-      if (this.sidebar.sort === 'modified' && node.modifiedTime) {
-        const time = new Date(node.modifiedTime);
-        row.createEl('time', {cls: 'bui-page-updated', text: activityStamp(time, today), attr: {datetime: time.toISOString()}});
-      }
-      const actions = row.createSpan({cls: 'bui-page-actions'});
-      this.pinButton(actions, node, -1);
-      if (node.kind === 'page' || node.kind === 'folder') this.iconButton(actions, 'plus', '在 ' + node.title + ' 下新建页面', event => {
-        event.stopPropagation(); if (event.detail < 2) void this.sidebar.createPage(node);
-      }, -1);
-      row.addEventListener('click', event => {
-        if (this.suppressClick) {event.preventDefault(); return;}
-        void this.openNode(node);
-      });
-      row.addEventListener('auxclick', event => {if (event.button === 1) {event.preventDefault(); void this.openNode(node, true);}});
-      row.addEventListener('contextmenu', event => {event.preventDefault(); this.nodeMenu(node, event);});
-      row.addEventListener('keydown', event => this.keydown(event, node, searching));
-      row.addEventListener('focus', () => {for (const other of this.rows) other.el.tabIndex = other.el === row ? 0 : -1;});
-      this.rows.push({node, el: row});
-      if (!searching && this.sidebar.sort === 'manual') this.dragEvents(row, node);
-      if (hasChildren && expanded) {
-        const group = item.createDiv({cls: 'bui-page-children', attr: {role: 'group'}});
-        // aria-owns associates the sibling group without nesting buttons in a treeitem's label.
-        group.id = `bui-pages-${this.viewId}-${this.rows.length}`;
-        row.setAttribute('aria-owns', group.id);
-        this.renderNodes(node.children, group, depth + 1, searching, today);
-      }
-    });
+  confirmDisclosure(pending: Disclosure) {
+    if (pending.reset) this.transientExpanded.clear();
+    else for (const id of pending.folders.keys()) this.transientExpanded.delete(id);
   }
 
-  private renderFavorite(node: PageNode) {
-    const row = this.favoritesEl.createDiv({cls: 'bui-page-favorite', attr: {'data-id': node.id}});
+  private renderNodes(nodes: PageNode[], host: HTMLElement, depth: number, today = new Date()) {
+    const batch = nodes.length > 80 ? 32 : Math.max(1,nodes.length);
+    for (let start = 0; start < nodes.length; start += batch) {
+      const block = nodes.slice(start,start + batch);
+      // Keep expanded subtrees in logical order. Consecutive leaves and
+      // collapsed folders can be rendered in independent, measured blocks.
+      if (nodes.length <= 80 || block.some(node => node.children.length && this.expanded(node))) {
+        block.forEach((node,i) => {
+          this.rows.push(node);
+          this.renderRow(node,host,depth,start+i,nodes.length,today);
+        });
+      } else {
+        this.rows.push(...block);
+        this.viewport.add(host,block,start,container => {
+          block.forEach((node,i) => this.renderRow(node,container,depth,start+i,nodes.length,today));
+        },() => {for (const node of block) this.releaseRow(node);});
+      }
+    }
+  }
+
+  private releaseRow(node: PageNode) {
+    const el = this.rowElements.get(node.id);
+    if (!el) return;
+    this.rowElements.delete(node.id);
+    const title = el.querySelector<HTMLElement>('.bui-page-title');
+    if (title) this.stopTitleMotion(title);
+    if (!node.filePath) return;
+    const icons = this.pageIcons.get(node.filePath)?.filter(icon => !el.contains(icon));
+    if (icons?.length) this.pageIcons.set(node.filePath, icons);
+    else this.pageIcons.delete(node.filePath);
+  }
+
+  private renderRow(node: PageNode, host: HTMLElement, depth: number, index: number, total: number, today: Date) {
+    const item = host.createDiv({cls: 'bui-page-item', attr: {role: 'none'}});
+    const row = item.createDiv({cls: 'bui-page-row', attr: {role: 'treeitem', 'aria-level': String(depth + 1),
+      'aria-posinset': String(index + 1), 'aria-setsize': String(total)}});
+    this.rowElements.set(node.id,row);
+    row.tabIndex = this.tabStop === node.id ? 0 : -1;
+    row.dataset.id = node.id;
+    row.style.setProperty('--page-depth', String(depth));
+    row.setAttribute('aria-description', node.filePath ?? node.folderPath ?? node.title);
+    const isActive = this.activeEntry?.id === node.id && !this.activeEntry.favorite;
+    row.classList.toggle('is-active', isActive); row.setAttribute('aria-selected', String(isActive));
+    const hasChildren = node.children.length > 0;
+    const expanded = this.expanded(node);
+    if (hasChildren) row.setAttribute('aria-expanded', String(expanded));
+    if (hasChildren) {
+      const disclosure = row.createEl('button', {cls: 'bui-page-disclosure', attr: {tabindex: '-1'}});
+      setIcon(disclosure, 'chevron-right'); disclosure.classList.toggle('is-expanded', expanded);
+      this.nameWithoutTooltip(disclosure, expanded ? '收起 ' + node.title : '展开 ' + node.title);
+      disclosure.addEventListener('click', event => {event.stopPropagation(); this.toggle(node);});
+    }
+    this.renderNodeIcon(row, node);
+    const title = this.renderTitle(row, node.title);
+    row.setAttribute('aria-labelledby', title.id);
+    if (this.sidebar.sort === 'modified' && node.modifiedTime) {
+      const time = new Date(node.modifiedTime);
+      row.createEl('time', {cls: 'bui-page-updated', text: activityStamp(time, today), attr: {datetime: time.toISOString()}});
+    }
+    const actions = row.createSpan({cls: 'bui-page-actions'});
+    if (!Platform.isMobileApp) this.pinButton(actions, node, -1);
+    if (!Platform.isMobileApp && (node.kind === 'page' || node.kind === 'folder')) this.iconButton(actions, 'plus', '在 ' + node.title + ' 下新建页面', event => {
+      event.stopPropagation(); if (event.detail < 2) void this.sidebar.createPage(node);
+    }, -1).classList.add('bui-page-add-child');
+    this.moreActions(actions,node,false);
+    row.addEventListener('click', event => {
+      if (this.suppressClick) {event.preventDefault(); return;}
+      void this.openNode(node);
+    });
+    row.addEventListener('auxclick', event => {if (event.button === 1) {event.preventDefault(); void this.openNode(node, true);}});
+    row.addEventListener('contextmenu', event => {event.preventDefault(); this.nodeMenu(node, event);});
+    row.addEventListener('keydown', event => this.keydown(event, node));
+    row.addEventListener('focus', () => this.setTabStop(row));
+    if (this.sidebar.sort === 'manual') this.dragEvents(row, node);
+    if (hasChildren && expanded) {
+      const group = item.createDiv({cls: 'bui-page-children', attr: {role: 'group'}});
+      // aria-owns associates the sibling group without nesting buttons in a treeitem's label.
+      group.id = `bui-pages-${this.viewId}-${this.rows.length}`;
+      row.setAttribute('aria-owns', group.id);
+      this.renderNodes(node.children, group, depth + 1, today);
+    }
+  }
+
+  private renderFavorite(host: HTMLElement, node: PageNode) {
+    const row = host.createDiv({cls: 'bui-page-favorite', attr: {'data-id': node.id}});
     const open = row.createEl('button', {cls: 'bui-page-favorite-open'});
     const active = this.activeEntry?.id === node.id && this.activeEntry.favorite;
     row.classList.toggle('is-active', active); open.setAttribute('aria-current', active ? 'page' : 'false');
@@ -825,7 +1032,8 @@ export class PageSidebarView extends ItemView {
         if (target) this.moveFavorite(node, target, event.key === 'ArrowDown');
       }
     });
-    this.pinButton(row, node);
+    if (!Platform.isMobileApp) this.pinButton(row, node);
+    else this.moreActions(row,node,true);
     row.addEventListener('contextmenu', event => {
       if ((event.target as HTMLElement).closest('.bui-page-favorite-open')) return;
       event.preventDefault(); this.nodeMenu(node, event, true);
@@ -935,6 +1143,15 @@ export class PageSidebarView extends ItemView {
     return button;
   }
 
+  private moreActions(host: HTMLElement,node: PageNode,pinned: boolean) {
+    const button = this.iconButton(host,'ellipsis',node.title + ' 的更多操作',event => {
+      event.stopPropagation();
+      this.nodeMenu(node,this.position(event),pinned);
+    },pinned ? 0 : -1);
+    button.setAttribute('aria-haspopup','menu');
+    button.classList.add('bui-page-more');
+  }
+
   private iconButton(host: HTMLElement, icon: string, title: string, action: (event: MouseEvent) => void, tabIndex = 0) {
     const button = host.createEl('button', {cls: 'bui-pages-icon-button'});
     button.tabIndex = tabIndex; setIcon(button, icon); this.nameWithoutTooltip(button, title);
@@ -951,14 +1168,17 @@ export class PageSidebarView extends ItemView {
   }
 
   private toggle(node: PageNode) {
-    const wasExpanded = this.expanded(node);
-    this.transientExpanded.delete(node.id);
-    void this.sidebar.update(state => ({...state, expanded: wasExpanded ? state.expanded.filter(id => id !== node.id) : [...state.expanded, node.id]}));
+    void this.sidebar.disclose({id:node.id, open:!this.expanded(node)});
   }
 
   private async openNode(node: PageNode, newTab = false, subpath?: string, favorite = false): Promise<boolean> {
     if (!this.sidebar.isEnabled || this.closed) return false;
-    if (!node.filePath) {this.toggle(node); return false;}
+    if (!node.filePath) {
+      if (favorite) this.locate(node,true);
+      else if (node.children.length) this.toggle(node);
+      else this.liveEl.textContent = '这个文件夹是空的';
+      return false;
+    }
     const file = this.app.vault.getAbstractFileByPath(node.filePath);
     if (!(file instanceof TFile)) {this.sidebar.refresh(); return false;}
     try {
@@ -990,13 +1210,15 @@ export class PageSidebarView extends ItemView {
     } catch (error) {this.sidebar.failure('无法打开页面', error);}
   }
 
-  private openSearch() {
+  private openSearch(scope?: SearchScope) {
     if (this.searchModal || !this.sidebar.isEnabled || this.closed) return;
     this.searchModal = new SidebarSearchModal(this.app, {
       // Hidden paths are a sidebar presentation preference, not a search
       // restriction. Keep the tree's system/generated-folder exclusions.
-      query: this.mobileSearchQuery, pages: () => flattenPages(this.sidebar.tree(true)),
-      changed: value => {this.mobileSearchQuery = value;}, openPage: (node, subpath) => this.openNode(node, false, subpath),
+      query: scope ? '' : this.mobileSearchQuery, scope,
+      pages: scoped => flattenPages(this.sidebar.tree(!scoped)),
+      recent: () => (this.app.workspace.getLastOpenFiles?.() ?? []).filter(path => this.nodeIndex.has(path)),
+      changed: value => {if (!scope) this.mobileSearchQuery = value;}, openPage: (node, subpath) => this.openNode(node, false, subpath),
       closed: () => {this.searchModal = undefined;},
     });
     this.searchModal.open();
@@ -1029,38 +1251,37 @@ export class PageSidebarView extends ItemView {
       const complete = previous.map(id => order.includes(id) ? order[next++] : id);
       return {...state, sort: 'manual', order: {...state.order, [node.parent]: complete}};
     }).then(saved => {
-      if (saved && !this.closed) {this.liveEl.textContent = '已调整 ' + node.title + ' 的顺序'; this.rows.find(row => row.node.id === node.id)?.el.focus();}
+      if (saved && !this.closed) {this.liveEl.textContent = '已调整 ' + node.title + ' 的顺序'; this.mounted(node.id)?.focus();}
     });
   }
 
-  private keydown(event: KeyboardEvent, node: PageNode, searching: boolean) {
+  private keydown(event: KeyboardEvent, node: PageNode) {
     if (event.target !== event.currentTarget) return;
     if (event.key === 'Escape' && this.pointerDrag) {event.preventDefault(); this.cancelDrag(); return;}
-    const index = this.rows.findIndex(row => row.node.id === node.id);
+    const index = this.rows.indexOf(node);
     if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
-      if (searching) return;
       const siblings = this.siblings(node), position = siblings.findIndex(item => item.id === node.id);
       const next = siblings[position + (event.key === 'ArrowUp' ? -1 : 1)];
       if (next) this.move(node, next, event.key === 'ArrowDown');
     } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       const destination = event.key === 'Home' ? 0 : event.key === 'End' ? this.rows.length - 1 : index + (event.key === 'ArrowUp' ? -1 : 1);
-      this.rows[destination]?.el.focus();
+      this.mounted(this.rows[destination]?.id)?.focus();
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      if (node.children.length && !searching && !this.expanded(node)) this.toggle(node);
-      else if (node.children.length) this.rows[index + 1]?.el.focus();
+      if (node.children.length && !this.expanded(node)) this.toggle(node);
+      else if (node.children.length) this.mounted(this.rows[index + 1]?.id)?.focus();
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      if (!searching && node.children.length && this.expanded(node)) this.toggle(node);
-      else this.rows.find(row => row.node.id === node.parent)?.el.focus();
+      if (node.children.length && this.expanded(node)) this.toggle(node);
+      else this.mounted(node.parent)?.focus();
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault(); void this.openNode(node);
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault();
       const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      this.nodeMenu(node, {clientX: box.left + 30, clientY: box.bottom} as MouseEvent);
+      this.nodeMenu(node, {clientX: box.left + 30, clientY: box.bottom});
     }
   }
 
@@ -1118,16 +1339,22 @@ export class PageSidebarView extends ItemView {
 
   private clearDrop() {this.contentEl.querySelectorAll('.drop-before,.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));}
 
-  private nodeMenu(node: PageNode, event: MouseEvent, pinned = false) {
+  private nodeMenu(node: PageNode, event: Pick<MouseEvent,'clientX'|'clientY'>, pinned = false) {
     const menu = new Menu().setUseNativeMenu(false);
     if (node.filePath) menu.addItem(item => item.setTitle('在新标签页打开').setIcon('external-link').onClick(() => this.openNode(node, true)));
     if (node.filePath && this.sidebar.rightWorkspace && !Platform.isMobileApp)
       menu.addItem(item => item.setTitle('在右侧新标签页打开').setIcon('panel-right-open').onClick(() => this.openRight(node)));
+    if (node.children.length) menu.addItem(item => item.setTitle('在此处搜索').setIcon('search').onClick(() =>
+      this.openSearch({kind:'branch', id:node.id, title:node.title})));
+    if (pinned) menu.addItem(item => item.setTitle('在目录中定位').setIcon('locate-fixed').onClick(() => this.locate(node)));
+    const parents = pageParents(node,this.nodeIndex);
+    if (parents.length) menu.addItem(item => item.setTitle('返回上级目录').setIcon('arrow-up-left')
+      .onClick(() => this.locate(parents[parents.length - 1])));
     const favorite = this.sidebar.settings.favorites.some(id => id === node.id || id === node.filePath);
     menu.addItem(item => item.setTitle(favorite ? '取消置顶' : '置顶').setIcon('pin').onClick(() => this.favorite(node)));
     if (node.kind === 'page' || node.kind === 'folder') this.creationMenu(menu, node);
     if (node.kind === 'page' || node.kind === 'folder') menu.addItem(item => item.setTitle('新建子页面').setIcon('plus').onClick(() => this.sidebar.createPage(node)));
-    if (!this.search.value.trim()) {
+    {
       menu.addSeparator();
       const siblings = pinned ? this.favoriteNodes() : this.siblings(node), index = siblings.findIndex(item => item.id === node.id);
       const move = (target: PageNode, after: boolean) => pinned ? this.moveFavorite(node, target, after) : this.move(node, target, after);
@@ -1146,7 +1373,7 @@ export class PageSidebarView extends ItemView {
     menu.addItem(item => item.setTitle('新建文件夹').setIcon('folder-plus').onClick(() => this.sidebar.promptCreate('folder', parent)));
   }
 
-  private options(event: MouseEvent) {
+  private options(event: Pick<MouseEvent,'clientX'|'clientY'>) {
     const menu = new Menu().setUseNativeMenu(false);
     this.creationMenu(menu);
     menu.addItem(item => item.setTitle('新建页面').setIcon('plus').onClick(() => this.sidebar.createPage()));

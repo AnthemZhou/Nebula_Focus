@@ -87,6 +87,27 @@ export function recordFilter(filters: unknown[]): RecordFilter {
               /^\[\[([^#|\]]+)(?:\|[^\]]*)?\]\]$/.exec(item)?.[1].replace(/\.md$/, '') === path);
           };
         }
+        const membership = /^list\((.+)\)\.contains\(("(?:[^"\\]|\\.)*")\)$/.exec(text);
+        if (membership) {
+          const key = ref(membership[1]), wanted = literal(membership[2]);
+          return record => {
+            const raw = valueOf(record,key);
+            return Array.isArray(raw) ? raw.includes(wanted) : raw === wanted;
+          };
+        }
+        const date = /^(.+?)\s*(==|!=|>=|<=|>|<)\s*date\("(\d{4}-\d\d-\d\d)"\)$/.exec(text);
+        if (date) {
+          const key = ref(date[1]), op = date[2], target = Date.parse(date[3]+'T00:00:00');
+          if (!Number.isFinite(target) || new Date(date[3]).toISOString().slice(0,10) !== date[3]) throw Error('Invalid date');
+          return record => {
+            const raw = valueOf(record,key);
+            if (typeof raw !== 'string' || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(raw)) return false;
+            const time = Date.parse(raw.length===10 ? raw+'T00:00:00' : raw);
+            if (!Number.isFinite(time)) return false;
+            return op === '==' ? time === target : op === '!=' ? time !== target : op === '<' ? time < target :
+              op === '<=' ? time <= target : op === '>' ? time > target : time >= target;
+          };
+        }
         const comparison = /^(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+)$/.exec(text);
         if (comparison) {
           const key = ref(comparison[1]), op = comparison[2], expected = literal(comparison[3].trim());

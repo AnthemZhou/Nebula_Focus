@@ -19,7 +19,7 @@ export function readRuleDocument(text: string) {
     if (!source?.properties || typeof source.properties !== 'object' ||
       !Object.values(source.properties).every(p => p && typeof p.type === 'string')) throw Error('规则文件缺少字段类型');
   }
-  return config as {version: 1; sources: RuleSources};
+  return config as {version: 1; autoRefresh?: boolean; sources: RuleSources};
 }
 export function readSources(text: string): RuleSources {return readRuleDocument(text).sources;}
 
@@ -45,7 +45,9 @@ export function ruleFiles(app: App, rules: TFile) {
 }
 export function resolveRuleLink(app: App, ref: string, row: RuleRow) {
   const link = /^\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(ref);
-  return link ? app.metadataCache.getFirstLinkpathDest(link[1],row.key)?.path : undefined;
+  if (!link) return;
+  const file = link[1].endsWith('.md') ? link[1] : link[1] + '.md';
+  return app.vault.getFileByPath(file)?.path ?? app.metadataCache.getFirstLinkpathDest(link[1],row.key)?.path;
 }
 
 export async function loadRuleWorkspace(app: App, rules: TFile) {
@@ -53,10 +55,29 @@ export async function loadRuleWorkspace(app: App, rules: TFile) {
   const rows = new Map<string, RuleRow>();
   for (const file of ruleFiles(app, rules)) {
     const properties = app.metadataCache.getFileCache(file)?.frontmatter;
-    if (properties && typeof properties.nf_source_collection === 'string' && Object.hasOwn(sources, properties.nf_source_collection)) {
+    if (properties && belongsToSource(rules, sources, properties.nf_source_collection, file.path)) {
       rows.set(file.path, {key: file.path, source: properties.nf_source_collection, properties});
     }
   }
   const model = new NotionRuleModel(sources, [...rows.values()], (ref, row) => resolveRuleLink(app, ref, row), true);
   return {rows, model, sources};
+}
+
+// Paths stored in a rules file are relative to its owner, even when that
+// whole backup has been moved into a subfolder of another vault.
+export function sourceFolder(rules: TFile, sources: RuleSources, source: string) {
+  if (!Object.hasOwn(sources, source)) return;
+  const folder = sources[source].folder ?? 'Records/' + source;
+  if (typeof folder !== 'string' || !folder || folder.split('/').some(part =>
+    !part || /^[._]/.test(part) || /[\\\r\n]/.test(part))) return;
+  return rules.path.slice(0,-RULES_FILE.length) + folder;
+}
+
+// Some older hand-authored workspaces have no record folder. Retain their
+// scope, but never treat a copied note outside a declared folder as a member.
+export function belongsToSource(rules:TFile, sources:RuleSources, source:unknown, path:string): source is string {
+  if (typeof source !== 'string' || !Object.hasOwn(sources,source)) return false;
+  if (sources[source].folder === undefined) return true;
+  const folder=sourceFolder(rules,sources,source);
+  return !!folder && path.startsWith(folder + '/');
 }

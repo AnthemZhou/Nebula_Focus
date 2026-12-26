@@ -1,7 +1,7 @@
 # Nebula Focus
 
 ![Obsidian 1.14.5+](https://img.shields.io/badge/Obsidian-1.14.5%2B-7956ba?logo=obsidian&logoColor=white)
-[![Version 1.10.1](https://img.shields.io/badge/version-1.10.1-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.10.1)
+[![Version 1.11.0](https://img.shields.io/badge/version-1.11.0-1676a9)](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.11.0)
 ![Category Workspace](https://img.shields.io/badge/category-Workspace-555555)
 ![Platform macOS and iPhone](https://img.shields.io/badge/platform-macOS%20%7C%20iPhone-555555)
 [![License GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-699622)](LICENSE)
@@ -17,12 +17,12 @@
 用同一组笔记搭建不同视图。项目负责人可以按阶段查看工时，创作者可以按渠道查看发布效果，读者可以把资料和读书笔记连在一起。你决定字段、筛选条件和计算规则。
 
 - **浏览与编辑**　用[页面侧栏](docs/page-sidebar.md)、搜索和提醒找到正在跟进的工作。用表格、看板或画廊查看同一批笔记。
-- **数据库与公式**　用标签、关联、公式和[视图统计](docs/view-statistics.md)整理记录。[Notion 导入](docs/notion-backup.md)支持部分视图配置、日期区间和分组求和柱状图。
+- **数据库与公式**　用[本地公式与汇总](docs/local-notion-views.md)计算关联记录，在画廊、看板、列表、动态和折线图中查看结果。支持[视图统计](docs/view-statistics.md)与[结构化 Notion 导入](docs/notion-backup.md)。
 - **可选的 AI 记录**　手机可发送文字和截图，电脑可用外部 AI 与 [Obsidian CLI](docs/ai-recording.md)。两者都按数据库字段校验写入，并返回页面链接。
 
 从现有库开始，或单独选用[项目跟踪](examples/vault/Projects)、[内容排期](examples/vault/Content)、[想法收集](examples/vault/Bases)和[收支管理](examples/vault/Finance)示例。[模板说明](examples/README.md)列出了各自所需的文件。安装插件不会导入示例。
 
-> 1.10.1 修复了 iPhone 关闭 AI 对话时的短暂白屏。手机表格的短关联名称在列宽足够时保持单行，横向滚动时行高更稳定。
+> 1.11.0 支持本地公式与跨表汇总。试试在看板上移动任务、在画廊编辑属性，再从侧栏直接定位到相应笔记。[查看新版功能](docs/RELEASE_NOTES.md)
 
 **目录：** [功能](#功能) · [安装](#安装) · [使用](#使用) · [数据保存](#数据保存) · [兼容范围](#兼容范围) · [开发与反馈](#开发与反馈)
 
@@ -44,7 +44,7 @@
 
 需要 Obsidian 1.14.5 或更新版本；使用数据库视图时启用 **Bases / 数据库** 核心插件。
 
-1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.10.1.zip`。
+1. 从 [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases) 下载 `nebula-focus-1.11.0.zip`。
 2. 解压到库的 `.obsidian/plugins/nebula-focus/`，保留 `main.js`、`manifest.json`、`styles.css` 和同目录的 `LXGWWenKai-Regular.woff2`。
 3. 在 Obsidian 第三方插件设置中启用 **Nebula Focus**。
 4. 打开现有笔记或 Base，也可在独立测试库中体验[虚构示例](examples/README.md)。
@@ -109,7 +109,7 @@ iPhone 使用 iCloud 库时，可在电脑更新同一库的插件目录，等�
 
 从带明确标题映射的表格打开记录后，主动修改页面顶部原生标题，会在文件改名成功后同步该记录已有的非空字符串标题属性。同步前核对原值；缺失或空字段、别名、只读来源、多种标题映射冲突或并发修改均不覆盖。不会添加新字段，也不会扫描正文标题、同步外部批量改名或文件夹移动。
 
-推荐使用外部 `.base` 文件。Markdown 内联 `base` 代码块的配置保存由 Obsidian 原生功能更新该代码块。插件不启动网络服务，也没有遥测。可选 AI 记录仅在发送消息时请求用户配置的 API，传递对话、截图和按需查询的数据；密钥保存在 Obsidian 密钥存储中。远程封面请求笔记引用图片的原始地址。详见 [AI 记录与 CLI](docs/ai-recording.md)。
+推荐使用外部 `.base` 文件。Markdown 内联 `base` 代码块的配置保存由 Obsidian 原生功能更新该代码块。插件不启动网络服务，也没有遥测。AI 记录按需发送对话、截图和查询结果。重新生成只发送原问题和回答，智能搜索只发送当前文字。听写和朗读使用系统语音服务。点击「验证密钥」只向所填服务请求模型列表。密钥保存在 Obsidian 密钥存储中。远程封面请求笔记引用图片的原始地址。详见 [AI 记录与 CLI](docs/ai-recording.md)。
 
 手动安装包将字体单独存放在 `main.js` 旁，三文件更新版将字体内嵌到 `main.js`。两种方式均在选用时离线加载字体。字体保留独立的 SIL OFL 授权，见[字体说明](docs/fonts.md)与[第三方声明](THIRD-PARTY-NOTICES.md)。
 
@@ -117,7 +117,7 @@ iPhone 使用 iCloud 库时，可在电脑更新同一库的插件目录，等�
 
 本版面向 macOS 桌面与 iPhone；Android、iPad、第三方主题和全部移动生命周期边界尚未逐项验证。桌面、真机镜像和直接触摸的证据分别记录，不能将某个流程通过视作所有界面均已通过。具体范围见[版本说明](docs/RELEASE_NOTES.md)、[测试记录](docs/TESTING.md)与[iPhone 测试](docs/mobile-testing.md)。
 
-部分 Bases 增强依赖内部视图结构，不识别时保留原生控件。标题、标签与内容行高通过 `.base` 中的 `nebulaTable` 映射配置；旧想法收集箱配置可继续使用。分类标签与关联页面是不同操作：关联保留链接和导航，不伪装成可增删的分类选项。Notion 的 select、relation、公式与汇总语义不会仅凭外观自动完整迁移。
+部分 Bases 增强依赖内部视图结构，不识别时保留原生控件。导入公式与汇总需要相应的字段定义和可解析的记录关联。仅有导出值时可自行补充计算规则。
 
 ### 开发与反馈
 
@@ -139,12 +139,12 @@ npm test
 One set of notes can power several views. Track estimated hours by project phase, compare posts by channel or link reading notes to their sources. Choose your own properties, filters and calculations.
 
 - **Find and edit notes.** Use the [sidebar](docs/page-sidebar.md), search and reminders to return to work in progress. Browse the same records in a table, board or gallery.
-- **Build database views.** Combine tags, relations, formulas and [view statistics](docs/view-statistics.md). [Notion imports](docs/notion-backup.md) support selected view settings, date ranges and column charts with grouped sums.
+- **Build database views.** Use [local formulas and rollups](docs/local-notion-views.md#english-quick-start) across linked notes. Browse gallery, board, list, feed and line chart views. See [view statistics](docs/view-statistics.md) and [structured Notion imports](docs/notion-backup.md).
 - **Capture records with optional AI.** Send text and screenshots on mobile or use an external assistant with the [Obsidian CLI](docs/ai-recording.md) on desktop. Both validate fields against the selected database and return a link to the saved note.
 
 Start with existing notes or choose a [project tracker](examples/vault/Projects), [publishing calendar](examples/vault/Content), [idea inbox](examples/vault/Bases) or [cash flow example](examples/vault/Finance). The [template guide](examples/README.md) lists the files to copy. Installing the plugin leaves all examples out of your vault.
 
-> Version 1.10.1 fixes a brief blank screen when closing AI chat on iPhone. Short links stay on one line when space allows, and row heights stay more consistent as you scroll sideways.
+> Version 1.11.0 adds local formulas and cross-database rollups. Move a task on a board, edit a property in the gallery or locate the original note in the sidebar. [Release notes](docs/RELEASE_NOTES.md#english)
 
 **Contents:** [Features](#features) · [Installation](#installation) · [Usage](#usage) · [Data storage](#data-storage) · [Compatibility](#compatibility) · [Development and feedback](#development-and-feedback)
 
@@ -166,7 +166,7 @@ Opening a note can reuse an existing Base or create an [automatic view](docs/aut
 
 Requires Obsidian 1.14.5 or later. Enable the **Bases** core plugin for database views.
 
-1. Download `nebula-focus-1.10.1.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
+1. Download `nebula-focus-1.11.0.zip` from [GitHub Releases](https://github.com/AnthemZhou/Nebula_Focus/releases).
 2. Extract into `.obsidian/plugins/nebula-focus/` in your vault, keeping `main.js`, `manifest.json`, `styles.css` and `LXGWWenKai-Regular.woff2` together.
 3. Enable **Nebula Focus** in Obsidian's Community plugins settings.
 4. Open an existing note or Base, or try the [fictional examples](examples/README.md) in a separate test vault.
@@ -231,7 +231,7 @@ Browsing and appearance changes do not insert UI code into Markdown bodies or ap
 
 After opening a record from a table with an explicit title mapping, deliberately editing its native page-top title synchronizes the existing nonempty string title property only after the file rename succeeds. The original value is checked before writing. Missing or empty fields, aliases, read-only sources, conflicting mappings and concurrent edits are left untouched. No field is added, prose heading scanned, or external bulk rename or folder move synchronized.
 
-External `.base` files are recommended. Obsidian's native save updates an inline Markdown `base` block when changing its configuration. The plugin starts no network server and has no telemetry. Optional AI recording sends messages, selected images and requested database context to the user-configured API only when a message is sent; credentials use Obsidian SecretStorage. Remote covers request the original image URL referenced by the note. See [AI recording and CLI](docs/ai-recording.md).
+External `.base` files are recommended. Obsidian's native save updates an inline Markdown `base` block when changing its configuration. The plugin starts no network server and has no telemetry. Optional AI recording sends messages, selected images and requested database context to the configured API. Regeneration sends only the question and answer. Web search sends only the current prompt. Dictation and read-aloud use system speech services. The optional key check requests only the model list from that provider. Credentials use Obsidian SecretStorage. Remote covers request the original image URL referenced by the note. See [AI recording and CLI](docs/ai-recording.md).
 
 The manual ZIP stores the optional font next to `main.js`. The three-file update embeds it in `main.js`. Font data loads offline only when selected. The font retains its separate SIL OFL license; see [fonts](docs/fonts.md) and [third-party notices](THIRD-PARTY-NOTICES.md).
 
@@ -239,7 +239,7 @@ The manual ZIP stores the optional font next to `main.js`. The three-file update
 
 This release targets macOS desktop and iPhone. Android, iPad, third-party themes and every mobile lifecycle boundary have not been individually validated. Desktop, physical-device mirroring and direct-touch evidence are recorded separately; passing one flow does not establish that every interface has passed. See [release notes](docs/RELEASE_NOTES.md), [testing](docs/TESTING.md) and [iPhone validation](docs/mobile-testing.md).
 
-Some Bases enhancements depend on internal view structure and retain native controls when unrecognized. Titles, tags and content-driven row heights use explicit `nebulaTable` profiles; legacy idea-inbox mappings remain usable. Classification tags and related pages have different interactions: relations retain links and navigation rather than imitating editable classification options. Notion select, relation, formula and rollup semantics do not migrate completely through appearance alone.
+Some Bases enhancements depend on internal view structure and retain native controls when unrecognized. Importing formulas and rollups requires field definitions and accessible linked records. If only a result was exported, define the rule locally.
 
 ### Development and feedback
 

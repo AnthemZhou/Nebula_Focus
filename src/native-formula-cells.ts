@@ -1,7 +1,8 @@
 import {Notice, type App, type TFile} from 'obsidian';
 import {isNativeTableView, object, type IdeaView, type IdeaEntry} from './idea-native';
-import {FormulaEditor} from './notion-formula-editor';
+import {FormulaEditor, RollupEditor} from './notion-formula-editor';
 import {findRules, loadRuleWorkspace} from './notion-rule-workspace';
+import {numberText} from './notion-number';
 import {renderRuleValue} from './notion-text-style';
 import {NativeRichText} from './notion-rich-text';
 import {calendarParts, NotionDateTimeCells} from './notion-datetime-cell';
@@ -130,11 +131,14 @@ export class NativeFormulaCells {
     const property = row && workspace?.sources[row.source].properties[key];
     const type = property?.type;
     if (view) this.richText.refresh(inner, type === 'rich_text' ? row?.properties : undefined, key);
-    if (type === 'date' && property?.nf_datetime && row) {
+    // Notion allows individual cells in a single date property to include
+    // time. Preserve the clock when changing a day in such a mixed column.
+    const withTime = type === 'date' && (property?.nf_datetime || !!recordDate(row?.properties[key]));
+    if (withTime && row) {
       if (!view) inner.querySelector('.bui-datetime-controls')?.remove();
       this.dateTimes.refresh(inner,path,key,row.properties[key],view,entry);
     } else this.dateTimes.remove(inner);
-    if (type === 'date' && !property?.nf_datetime && row && inner.querySelector('.metadata-input-longtext, input[type=datetime-local]')) {
+    if (type === 'date' && !withTime && row && inner.querySelector('.metadata-input-longtext, input[type=datetime-local]')) {
       // Native date-only cells already have a picker. For mixed text/timestamps
       // expose the same date input, writing through Bases only on an explicit change.
       if (!view) inner.querySelector('.bui-calendar-day')?.remove();
@@ -144,20 +148,30 @@ export class NativeFormulaCells {
       if (old) {old.input.remove(); this.dates.delete(inner);}
     }
     if (type === 'date' || this.ranges.has(inner))
-      this.paintRange(inner, type === 'date' && !property?.nf_datetime ? row?.properties : undefined, key, !!view);
+      this.paintRange(inner, type === 'date' && !withTime ? row?.properties : undefined, key, !!view);
     if (previous && previous.scope === scope && previous.path === path && previous.key === key && previous.element.parentElement === inner) return;
     if (previous) {previous.element.remove(); this.painted.delete(inner);}
-    if (!scope || !workspace || !row || (type !== 'formula' && type !== 'rollup')) return;
+    if (!scope || !workspace || !row) return;
+    const raw=row.properties[key], format=property?.numberFormat;
+    if (type==='number' && typeof raw==='number' && format && format!=='number') {
+      const label=numberText(raw,format);
+      if (label===undefined) return;
+      if (!view) inner.querySelector('.bui-number-display')?.remove();
+      const element=inner.createSpan({cls:'bui-number-display',text:label,attr:{'aria-hidden':'true'}});
+      if (view) this.painted.set(inner,{scope,path,key,element});
+      return;
+    }
+    if (type !== 'formula' && type !== 'rollup') return;
     const [field] = workspace.model.fields(row, [key]);
-    const element = type === 'formula'
-      ? inner.createEl('button', {cls:'bui-native-formula bui-formula-trigger', attr:{'aria-label':'编辑公式 · ' + key}})
-      : inner.createSpan({cls:'bui-native-formula bui-native-rollup',attr:{'aria-label':key + ' · 汇总'}});
+    const label = type === 'formula' ? '编辑公式' : '编辑汇总';
+    const element = inner.createEl('button', {cls:'bui-native-formula bui-formula-trigger' + (type === 'rollup' ? ' bui-native-rollup' : ''),
+      attr:{'aria-label':label + ' · ' + key}});
     renderRuleValue(element, 'error' in field ? '未取得 · ' + field.error : field.value, '（空）');
     if (!view) return;
     element.onpointerdown = element.onmousedown = event => event.stopPropagation();
     element.onclick = event => {
       event.stopPropagation();
-      if (type === 'formula') new FormulaEditor(this.app, scope.file, path, key).open();
+      new (type === 'formula' ? FormulaEditor : RollupEditor)(this.app, scope.file, path, key).open();
     };
     this.painted.set(inner, {scope, path, key, element});
   }

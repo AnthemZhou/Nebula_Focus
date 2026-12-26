@@ -14,7 +14,7 @@ const areas = {
   mobile: /^(mobile-|idea-title-editor|idea-header|idea-tag-|auto-rows|tag-drag-motion|reading|home-view|font-appearance|archive-controller|right-workspace)/,
   finance: /^(finance-|native-finance-summary|notion-rule-|record-|home-summary)/,
   home: /^(home-|auto-base-|generated-base|note-source|config-id)/,
-  data: /^(notion-backup|notion-rule-|note-source|generated-base|auto-base-|record-|finance-model|finance-native|config-id)/,
+  data: /^(notion-|note-source|generated-base|auto-base-|record-|finance-model|finance-native|config-id)/,
   sidebar: /^(page-|external-archive|archive-controller|right-workspace|ribbon-controller)/,
   workspace: /^(right-workspace|home-controller|page-sidebar|ribbon-controller|desktop-header|reminder)/,
   reminders: /^reminder/,

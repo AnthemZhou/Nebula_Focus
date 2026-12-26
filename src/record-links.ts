@@ -3,6 +3,9 @@ import type {CachedMetadata, Reference} from 'obsidian';
 import {loadRecordLayout, RECORD_LAYOUT_FILE, recordLayoutValue, relatedRecordRows} from './record-layout';
 import type {RecordLayout, RecordTab} from './record-layout';
 import {recordUrl, isPreviewImage} from './record-url';
+import {findRules, loadRuleWorkspace} from './notion-rule-workspace';
+import {FormulaEditor,RollupEditor} from './notion-formula-editor';
+import {renderRuleValue} from './notion-text-style';
 import {recordDate} from './record-date';
 import {ideaTone} from './idea-table';
 import {currencyDigits, decimalUnits, formatUnits, unavailableFormula} from './finance-model';
@@ -189,17 +192,39 @@ export class RecordInspectorModal extends Modal {
     const available = details.properties.filter(property => !property.unavailable);
     if (!available.length) fields.createEl('p', {text: '暂无属性', cls: 'bui-record-caption'});
     const list = fields.createEl('dl', {cls: 'bui-record-properties'});
+    const cells = new Map<string,{term:HTMLElement;value:HTMLElement}>();
     for (const property of available) {
       const term = list.createEl('dt', {text: property.name});
       if (property.snapshot) term.createSpan({text: '快照', cls: 'bui-record-badge'});
       const value = list.createEl('dd');
+      cells.set(property.name,{term,value});
       const relations = details.outgoing.filter(link => link.kind === 'property' && link.property === property.name);
       const items = Array.isArray(property.value) ? property.value : [property.value];
       for (const item of items) this.propertyValue(value, item, relations);
       if (!items.length) value.textContent = '—';
     }
-    if (details.properties.some(property => property.snapshot)) fields.createEl('p', {
-      text: '快照保留导入时的公式或汇总结果，不会在本地重新计算。', cls: 'bui-record-caption'});
+    const hint = details.properties.some(property => property.snapshot) ? fields.createEl('p', {
+      text: '快照保留导入时的公式或汇总结果，不会在本地重新计算。', cls: 'bui-record-caption'}) : undefined;
+    const rules = details.collection && findRules(this.app,details.file.path);
+    const revision = this.generation;
+    if (rules) void loadRuleWorkspace(this.app,rules).then(({model,rows,sources}) => {
+      if (revision !== this.generation) return;
+      const row = rows.get(details.file.path);
+      if (!row) return;
+      const calculated = model.fields(row);
+      for (const result of calculated) {
+        const {name} = result, type = sources[row.source].properties[name].type;
+        const {term,value} = cells.get(name) ?? {term:list.createEl('dt'),value:list.createEl('dd')};
+        const kind = type === 'formula' ? '公式' : '汇总';
+        term.setText(name);
+        term.createSpan({text:kind,cls:'bui-record-badge'});
+        value.empty();
+        const button = value.createEl('button',{cls:'bui-formula-trigger',attr:{'aria-label':'编辑'+kind+' · '+name}});
+        renderRuleValue(button,'error' in result ? '未取得 · '+result.error : result.value,'（空）');
+        button.onclick = () => new (type === 'formula' ? FormulaEditor : RollupEditor)(this.app,rules,row.key,name).open();
+      }
+      if (hint && !details.properties.some(p=>p.snapshot && !calculated.some(c=>c.name===p.name))) hint.remove();
+    }).catch(()=>{if (hint && revision===this.generation) hint.setText('本地核算规则不可用，当前显示已保存的属性。');});
     const unavailable = details.properties.filter(property => property.unavailable);
     if (unavailable.length) {
       const missing = parent.createEl('details', {cls: 'bui-record-section bui-record-unavailable'});

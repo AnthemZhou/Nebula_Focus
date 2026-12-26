@@ -2,7 +2,7 @@ import {BasesView, debounce, type Plugin, type QueryController} from 'obsidian';
 import {displayRuleValue, renderRuleValue} from './notion-text-style';
 import {findRules, loadRuleWorkspace, RULES_FILE} from './notion-rule-workspace';
 import {applyColumnWrap, tableProfile} from './table-profile';
-import {FormulaEditor} from './notion-formula-editor';
+import {FormulaEditor, RollupEditor} from './notion-formula-editor';
 
 const TYPE = 'nebula-rule-table';
 
@@ -85,13 +85,11 @@ class RuleTable extends BasesView {
             } else if (spec?.type === 'formula' || spec?.type === 'rollup') {
               const [result] = model.fields(row, [key]);
               const value = 'error' in result ? '未取得 · ' + result.error : displayRuleValue(result.value);
-              if (spec.type === 'formula') {
-                const button = cell.createEl('button', {cls: 'bui-formula-trigger', text: value || '（空）',
-                  attr: {'aria-label': key + ' · ' + (value || '空值') + ' · 编辑公式'}});
-                if ('value' in result) renderRuleValue(button, result.value, '（空）');
-                button.onclick = () => new FormulaEditor(this.app, rules, row.key, key).open();
-              } else if ('value' in result) renderRuleValue(cell, result.value);
-              else cell.setText(value);
+              const label = spec.type === 'formula' ? '编辑公式' : '编辑汇总';
+              const button = cell.createEl('button', {cls: 'bui-formula-trigger', text: value || '（空）',
+                attr: {'aria-label': key + ' · ' + (value || '空值') + ' · ' + label}});
+              if ('value' in result) renderRuleValue(button, result.value, '（空）');
+              button.onclick = () => new (spec.type === 'formula' ? FormulaEditor : RollupEditor)(this.app, rules, row.key, key).open();
               cell.classList.toggle('is-numeric', 'value' in result && typeof result.value === 'number');
             } else cell.setText(entry.getValue(prop)?.toString() ?? '');
           }

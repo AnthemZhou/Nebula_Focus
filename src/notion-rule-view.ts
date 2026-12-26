@@ -3,7 +3,7 @@ import {renderRuleValue} from './notion-text-style';
 
 import {findRules, loadRuleWorkspace, RULES_FILE} from './notion-rule-workspace';
 import {refreshRuleProperties} from './notion-rule-refresh';
-import {FormulaEditor} from './notion-formula-editor';
+import {FormulaEditor, RollupEditor} from './notion-formula-editor';
 
 class RuleView extends MarkdownRenderChild {
   private revision = 0;
@@ -41,9 +41,10 @@ class RuleView extends MarkdownRenderChild {
         tr.createEl('td',{text:field.name});
         const cell = tr.createEl('td');
         let output: HTMLElement = cell;
-        if (sources[targets[0].source].properties[field.name]?.type === 'formula') {
-          const button = cell.createEl('button', {cls:'bui-formula-trigger', attr:{'aria-label':'编辑公式 · ' + field.name}});
-          button.onclick = () => new FormulaEditor(this.app, rules, targets[0].key, field.name).open();
+        const type = sources[targets[0].source].properties[field.name]?.type;
+        if (type === 'formula' || type === 'rollup') {
+          const button = cell.createEl('button', {cls:'bui-formula-trigger', attr:{'aria-label':(type === 'formula' ? '编辑公式 · ' : '编辑汇总 · ') + field.name}});
+          button.onclick = () => new (type === 'formula' ? FormulaEditor : RollupEditor)(this.app, rules, targets[0].key, field.name).open();
           output = button;
         }
         renderRuleValue(output, 'error' in field ? '未取得 · ' + field.error : field.value, '（空）');

@@ -284,3 +284,71 @@ test('standalone project and publishing kits declare usable schemas and support 
     for (const [key,value] of Object.entries({...properties,...patch})) assert.equal(next.properties[key],value);
   }
 });
+
+async function reviewedFixture(config=base) {
+  const f=fixture(config),seen=[],trashed=[];
+  f.app.vault.trash=async(file,system)=>{trashed.push([file.path,system]);f.files.delete(file.path);};
+  const review=async(input,approve=()=>true)=>{
+    const schema=good(await f.call({action:'schema'}));
+    const request={vault:'测试库',database:schema.database,view:schema.view,schemaRevision:schema.schemaRevision,...input};
+    return f.service.reviewChange(request,new AbortController().signal,async preview=>{
+      seen.push(preview);return approve(preview);
+    });
+  };
+  return {...f,review,seen,trashed};
+}
+
+test('interactive delete only trashes the reviewed record, never via the unrestricted CLI handler',async()=>{
+  const f=await reviewedFixture(), record=good(await f.call(create));
+  const request={action:'delete',path:record.path,expectedRevision:record.revision};
+  error(await f.call({...request,confirmed:true}),'unknown_action');
+  error(await f.review({...request,path:'Projects/A.md'}),'record_not_found');
+  error(await f.review({...request,expectedRevision:'stale'}),'revision_conflict');
+  assert.equal(f.seen.length,0);
+  error(await f.review(request,()=>false),'cancelled');
+  assert.equal(f.seen[0].path,record.path);
+  assert.equal(f.trashed.length,0);
+  assert.equal(good(await f.review(request)).trashed,true);
+  assert.deepEqual(f.trashed,[[record.path,false]]);
+  assert.ok(f.files.has('Attachments/receipt.png') && f.files.has('Projects/A.md'));
+});
+test('interactive deletion detects edits and file replacement during confirmation',async()=>{
+  for(const replace of [true,false]){
+    const f=await reviewedFixture(),record=good(await f.call(create));
+    const result=await f.review({action:'delete',path:record.path,expectedRevision:record.revision},()=>{
+      if(replace) f.add(record.path,f.contents.get(record.path));
+      else f.contents.set(record.path,'manual change');
+      return true;
+    });
+    error(result,'revision_conflict'); assert.equal(f.trashed.length,0);
+  }
+});
+test('display column changes preserve notes, filters, adjacent views and other source lines',async()=>{
+  const config=structuredClone(base);
+  config.views.push({name:'其他视图',type:'table',order:['file.name','note.金额']});
+  const f=await reviewedFixture(config),record=good(await f.call(create)),before=f.contents.get(record.path);
+  const path='Views/Finance.base',source=f.contents.get(path)+'# keep original comment\n';f.contents.set(path,source);
+  const add={action:'addColumn',column:'人工补充'};
+  error(await f.review(add,()=>false),'cancelled');assert.equal(f.contents.get(path),source);
+  assert.equal(good(await f.review(add)).columns.at(-1),'note.人工补充');
+  error(await f.review(add),'invalid_column');
+  assert.equal(good(await f.review({action:'replaceColumn',column:'人工补充',replacement:'说明'})).columns.at(-1),'note.说明');
+  error(await f.review({action:'removeColumn',column:'费用内容'}),'invalid_column');
+  error(await f.review({action:'addColumn',column:'nf_internal'}),'invalid_column');
+  good(await f.review({action:'removeColumn',column:'说明'}));
+  assert.equal(f.contents.get(record.path),before);
+  assert.deepEqual(YAML.parse(f.contents.get(path)),config);
+  assert.ok(f.contents.get(path).endsWith('# keep original comment\n'));
+  f.hook(file=>f.contents.set(file.path,source+'# edited\n'));
+  error(await f.review(add),'database_changed');assert.equal(f.contents.get(path),source+'# edited\n');
+});
+
+test('rules protect newly computed fields from direct writes through an older view',async()=>{
+ const f=fixture();
+ f.add('nebula-notion-rules.json',JSON.stringify({version:1,sources:{costs:{properties:{金额:{type:'number'},派生:{type:'formula',formula:{expression:'prop("金额")*2'}}}}}}));
+ f.add('Records/Fixture.md','---\nnf_source_collection: costs\n金额: 4\n派生: 8\n---\n');
+ const schema=good(await f.call({action:'schema'}));
+ assert.equal(schema.fields.find(field=>field.key==='派生').writable,false);
+ assert.equal(schema.fields.find(field=>field.key==='金额').writable,true);
+ error(await f.call({...create,properties:{派生:42}}),'read_only_field');
+});

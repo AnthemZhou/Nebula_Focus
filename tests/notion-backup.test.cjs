@@ -379,3 +379,31 @@ test('date intervals preserve their end and timezone while keeping the sortable 
   assert.deepEqual(ranges['日期'], {start: '2026-01-01', end: '2026-01-05', time_zone: null});
   assert.deepEqual(ranges['排期'], row['排期']);
 });
+
+test('offline imports retain linked native card layouts, multi-value choices, line charts and local rules',t=>{
+ const f=fixture(t),fields=f.bundle.sources[0].schema;
+ fields['金额'].id='amount';fields['摘要'].id='title';fields['类别'].id='state';fields['日期'].id='day';
+ fields['计算结果'].formula={expression:'prop("金额") * 2'};
+ fields['项目'].relation={data_source_id:projectSourceId};
+ fields['计数']={type:'rollup',rollup:{relation_property_name:'项目',rollup_property_name:'项目名称',function:'count'}};
+ const ids=[pageId,sourceId,projectId,projectSourceId,missingId];
+ const views=['gallery','board','list','feed','chart'].map((type,i)=>({id:ids[i],data_source_id:sourceId,name:'Sample '+i,type,
+  configuration:{properties:[{property_id:'title'},{property_id:'amount'}]}}));
+ views[0].configuration.cover={type:'page_cover'};
+ views[0].quick_filters={state:{select:{equals:['One','Two']}}};
+ views[1].configuration.group_by={property_id:'state',sort:{type:'manual'},hide_empty_groups:false};
+ views[2].configuration.group_by={property_id:'state',hide_empty_groups:true};
+ views[4].configuration={chart_type:'line',x_axis:{property_id:'day'},y_axis:{property_id:'amount',aggregator:'sum'},stack_by:{property_id:'state'}};
+ f.bundle.workspaceViews={databases:[{id:missingId,name:'Demo',views}],nativeViews:{}};
+ const result=f.run();assert.equal(result.status,0,result.stderr);
+ const local=JSON.parse(f.read('Views/'+missingId+'.base')).views;
+ assert.deepEqual(local.map(v=>v.type),['nebula-gallery','nebula-board','nebula-list','nebula-feed','nebula-line']);
+ assert.deepEqual(local[0].filters.and[1].or,['note["类别"] == "One"','note["类别"] == "Two"']);
+ assert.equal(local[1].nebulaLayout.database,'Backup/Views/'+missingId+'.base');
+ assert.equal(local[1].nebulaLayout.group,'类别');assert.equal(local[2].nebulaLayout.hideEmpty,true);
+ assert.equal(local[4].nebulaLayout.series,'类别');
+ const rules=JSON.parse(f.read('nebula-notion-rules.json'));
+ assert.equal(rules.autoRefresh,true);assert.equal(rules.sources[sourceId].folder,'Records/'+sourceId);
+ assert.deepEqual(rules.sources[sourceId].properties['计算结果'].formula,fields['计算结果'].formula);
+ assert.equal(rules.sources[sourceId].properties['计数'].rollup.function,'count');
+});

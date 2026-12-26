@@ -20,12 +20,15 @@ export interface PageNode {
 
 export const pageSortLabels = {manual: '手动排序', name: '按名称排序', modified: '按最近更新排序'} as const;
 export type PageSort = keyof typeof pageSortLabels;
+export const sectionLabels = {favorites:'置顶', projects:'项目', databases:'数据库', pages:'页面'} as const;
+export type PageSection = keyof typeof sectionLabels;
 export function isPageSort(value: unknown): value is PageSort {
   return typeof value === 'string' && Object.hasOwn(pageSortLabels, value);
 }
 
 export interface PageTreeSettings {
   expanded: string[];
+  collapsedSections?: PageSection[];
   favorites: string[];
   order: Record<string, string[]>;
   sort: PageSort;
@@ -56,9 +59,11 @@ function hiddenPagePath(path: string, settings: PageTreeSettings): boolean {
 
 export function readPageTreeSettings(value: unknown): PageTreeSettings {
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Partial<PageTreeSettings> : {};
-  const {sortBeforeRecent, ...other} = raw;
+  const {sortBeforeRecent, collapsedSections, ...other} = raw;
+  const collapsed = strings(collapsedSections).filter((id): id is PageSection => Object.hasOwn(sectionLabels,id));
   return {
     ...other,
+    ...(collapsed.length ? {collapsedSections: collapsed} : {}),
     ...(raw.sort === 'modified' && (sortBeforeRecent === 'name' || sortBeforeRecent === 'manual') ? {sortBeforeRecent} : {}),
     expanded: strings(raw.expanded), favorites: strings(raw.favorites),
     order: Object.fromEntries(Object.entries(raw.order && typeof raw.order === 'object' ? raw.order : {})

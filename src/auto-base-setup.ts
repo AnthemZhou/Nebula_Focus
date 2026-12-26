@@ -29,7 +29,7 @@ export class AutoBaseSetup {
     if (!retry && previous?.mtime === file.stat.mtime && previous.files.every(item =>
       this.app.vault.getFileByPath(item.path) === item)) return Promise.resolve(previous.files);
     const mtime = file.stat.mtime;
-    const operation = this.provision(file).then(files => {
+    const operation = this.provision(file,retry).then(files => {
       if (files.length && file.path === sourcePath && file.stat.mtime === mtime) this.finished.set(sourcePath, {mtime, files});
       return files;
     }).finally(() => {this.pending.delete(sourcePath);});
@@ -39,7 +39,7 @@ export class AutoBaseSetup {
 
   clear() {this.finished.clear();}
 
-  private async provision(file: TFile): Promise<TFile[]> {
+  private async provision(file: TFile,explicit:boolean): Promise<TFile[]> {
     if (file.extension === 'base') {await this.enhance(file); return [file];}
     const cache = this.app.metadataCache.getFileCache(file);
     // Wait for the host's parsed cache. A half-synced note must not manufacture
@@ -65,9 +65,31 @@ export class AutoBaseSetup {
     if (source.inlineBase) return [];
     const sibling = this.app.vault.getFileByPath(file.path.replace(/\.md$/i, '.base'));
     if (sibling) {await this.enhance(sibling); return [sibling];}
+    const sourceId=source.properties.nf_source_collection;
+    if (typeof sourceId==='string' && sourceId && sourcePath.includes('/')) {
+      // Imported rows already share one database. Opening each row must
+      // not create thousands of independent one-row Bases in Nebula Views.
+      const folder=sourcePath.slice(0,sourcePath.lastIndexOf('/'));
+      const choices=[folder+'.base'];
+      if (/(?:^|\/)Records\/[^/]+$/.test(folder))
+        choices.push(folder.replace(/(^|\/)Records\//,'$1Bases/')+'.base');
+      for (const path of choices) {
+        const candidate=this.app.vault.getFileByPath(path);
+        if (!candidate) continue;
+        const raw:unknown=parseYaml(await this.app.vault.read(candidate));
+        if (!current() || this.app.vault.getFileByPath(path)!==candidate) return [];
+        if (object(raw) && Array.isArray(raw.views) && raw.views.some((v:unknown)=>{
+          if (!object(v) || !object(v.nebulaRecords)) return false;
+          const config=v.nebulaRecords;
+          return config.folder===folder && object(config.defaults) && config.defaults.nf_source_collection===sourceId;
+        })) return [candidate];
+      }
+    }
     const targetPath = normalizePath(`${GENERATED_FOLDER}/${sourcePath.replace(/\.md$/i, '.base')}`);
     const existing = this.app.vault.getAbstractFileByPath(targetPath);
     if (existing) return this.reuseGenerated(existing, file.path);
+    if (!explicit && (typeof sourceId==='string' || typeof source.properties.nf_source_id==='string' ||
+      typeof source.properties.nf_template_for==='string')) return [];
 
     const folderPath = sourcePath.replace(/\.md$/i, '');
     const recordFolder = this.app.vault.getFolderByPath(folderPath);

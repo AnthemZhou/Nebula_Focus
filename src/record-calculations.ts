@@ -1,6 +1,6 @@
 import type {App, TFile} from 'obsidian';
 import {computed, NotionRuleModel, type RuleRow} from './notion-rule-model';
-import {findRules, readSources, resolveRuleLink, ruleScope} from './notion-rule-workspace';
+import {belongsToSource, findRules, readSources, resolveRuleLink, ruleScope} from './notion-rule-workspace';
 import {RecordError, type RecordData} from './record-rules';
 import type {RuleValue} from './notion-formula';
 
@@ -26,7 +26,7 @@ export function recordCalculations(app: App, file: TFile, text: string, selectio
     inScope,
     add(record: RecordData) {
       const source = record.properties.nf_source_collection;
-      if (typeof source === 'string' && Object.hasOwn(sources, source))
+      if (belongsToSource(file,sources,source,record.path))
         rows.set(record.path, {key: record.path, source, properties: record.properties});
     },
     filtered(record: RecordData, fields: Set<string>): RecordData {
@@ -62,8 +62,8 @@ export function recordCalculations(app: App, file: TFile, text: string, selectio
 }
 
 export function recordRulesFile(app: App, database: TFile, folder: unknown) {
-  const file = findRules(app, database.path) ??
-    (typeof folder === 'string' ? findRules(app, folder + '/record.md') : null);
+  const file = (typeof folder === 'string' ? findRules(app, folder + '/record.md') : null) ??
+    findRules(app, database.path);
   if (!file) throw new RecordError('no_calculation_rules', '未找到此数据库对应的 Notion 核算规则');
   return file;
 }

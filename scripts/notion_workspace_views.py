@@ -1,4 +1,4 @@
-"""Translate captured Notion table views and schemas into native Obsidian Bases."""
+"""Translate captured Notion database views and schemas into Obsidian Bases."""
 import json
 from urllib.parse import unquote
 from uuid import UUID
@@ -88,6 +88,8 @@ def table_filter(rule, local_id, record_path):
         return field + (" != " if op == "enum_is_not" else " == ") + quote(value)
     if op == "string_contains":
         return field + " && " + field + ".contains(" + quote(value) + ")"
+    if op == "multi_contains" and isinstance(value, str):
+        return "list(" + field + ").contains(" + quote(value) + ")"
     if op == "relation_contains":
         path = record_path[local_id(value)].removesuffix(".md")
         return "list(" + field + ").contains(link(" + quote(path) + "))"
@@ -107,6 +109,13 @@ def native_filter(rule, resolve):
         raise ValueError("Unsupported Notion filter condition on " + field)
     kind, comparison = pairs[0]
     operator, value = next(iter(comparison.items()))
+    if kind in ("select", "status") and operator in ("equals", "does_not_equal") and isinstance(value, list):
+        if not value or not all(isinstance(choice, str) for choice in value):
+            raise ValueError("Invalid Notion option filter on " + field)
+        return {"type": "group", "operator": "or" if operator == "equals" else "and",
+                "filters": [{"property": field, "operator": operator, "value": {"value": choice}} for choice in value]}
+    if kind == "multi_select" and operator == "contains":
+        operator = "multi_contains"
     if operator == "contains" and kind in ("relation", "title", "string", "rich_text"):
         operator = "relation_contains" if kind == "relation" else "string_contains"
     if kind == "checkbox" and operator == "equals":
@@ -144,11 +153,22 @@ def native_table(view, schema, title):
     if filters:
         result["advancedFilter"] = (filters[0] if len(filters) == 1 else
                                     {"type": "group", "operator": "and", "filters": filters})
-    if config.get("group_by"):
+    if config.get("group_by") and view["type"] == "table":
         group = config["group_by"]
         name = resolve(group.get("property_id"), group.get("property_name"))
         config = {**config, "group_by": {**group, "property_name": name}}
-    if view["type"] == "chart":
+    if view["type"] == "chart" and config.get("chart_type") == "line":
+        axis = config["y_axis"]
+        if axis.get("aggregator") not in ("sum", "max", "min", "average", "count", "median") or config.get("sort", "x_ascending") != "x_ascending":
+            raise ValueError(f"Unsupported Notion chart configuration in {view['name']}")
+        field = lambda item: resolve(item.get("property_id"), item.get("property_name"))
+        x, y = field(config["x_axis"]), field(axis)
+        series = field(config["stack_by"]) if config.get("stack_by") else None
+        result.update(type="line", displayProperties=[x, y] + ([series] if series else []),
+                      layout={"x": x, "y": y, "series": series, "aggregate": axis["aggregator"],
+                              "labels": bool(config.get("show_data_labels")), "fill": not config.get("hide_line_fill_area"),
+                              "min": config.get("y_axis_min"), "max": config.get("y_axis_max"), "caption": config.get("caption")})
+    elif view["type"] == "chart":
         # A chart remains a usable grouped table without the plugin.
         x, y = config["x_axis"], config["y_axis"]
         sort = config.get("sort", "x_ascending")
@@ -166,6 +186,30 @@ def native_table(view, schema, title):
     return result, config
 
 
+def card_layout(kind, config, schema):
+    ids = {unquote(p["id"]): name for name, p in schema.items() if isinstance(p.get("id"), str)}
+
+    def field(ref):
+        value = ids.get(unquote(ref.get("property_id") or "")) or ref.get("property_name")
+        return value if value in schema else None
+
+    cover, group = config.get("cover") or {}, config.get("group_by") or {}
+    mode = group.get("group_by")
+    if mode and mode != "option" and not (isinstance(mode, dict) and mode.get("group_by") == "exact"):
+        raise ValueError("Unsupported Notion card grouping mode")
+    name = field(group)
+    layout = {"cover": cover.get("type", "page_content_first" if kind == "gallery" else "none"),
+              "coverProperty": field(cover), "size": config.get("cover_size", "medium"),
+              "fit": config.get("cover_aspect", "cover"), "compact": config.get("card_layout") == "compact",
+              "group": name, "groupSort": (group.get("sort") or {}).get("type", "manual"),
+              "originalGroupMissing": bool(group and not name), "hideEmpty": bool(group.get("hide_empty_groups"))}
+    if kind == "feed":
+        dates = [k for k, v in schema.items() if v.get("type") == "date"]
+        if len(dates) == 1:
+            layout["defaultDate"] = dates[0]
+    return layout
+
+
 def column_wrap(config, schema, title, title_column):
     """Resolve Notion's per-view column preferences, including the synthetic title column."""
     names = {unquote(p["id"]): name for name, p in schema.items() if isinstance(p.get("id"), str)}
@@ -179,13 +223,13 @@ def column_wrap(config, schema, title, title_column):
     return result
 
 
-def make_base(views, schemas, folder, local_id, record_path, native_views):
+def make_base(views, schemas, folder, local_id, record_path, native_views, database_path=None):
     """Compile one database's ordered view list. record_path values are vault-relative."""
     base = {"filters": {"and": ['file.ext == "md"', "file.inFolder(" + quote(folder + "/Records") + ")"]},
             "formulas": {}, "properties": {}, "views": []}
     for reference in views:
         raw = native_views.get(reference["id"], reference)
-        view = reference if "dataSourceUrl" in reference and raw.get("type") != "chart" else raw
+        view = reference if "dataSourceUrl" in reference and raw.get("type") in (None, "table") else raw
         sid = local_id((view.get("data_source_id") or view.get("dataSourceUrl", "")).strip("{}"))
         schema = schemas[sid]["properties"]
         titles = [key for key, definition in schema.items() if definition["type"] == "title"]
@@ -196,13 +240,13 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
             view, config = native_table(view, schema, title)
         else:
             config = raw["configuration"]
-        if view["type"] != "table":
+        if view["type"] not in ("table", "gallery", "board", "list", "feed", "line"):
             raise ValueError(f"Unsupported Notion view type {view['type']}")
         formula = "Nebula标题_" + title
         col = "formula." + formula
         base["formulas"][formula] = "file.asLink(note[" + quote(title) + "])"
         base["properties"][col] = {"displayName": title}
-        fields = view.get("displayProperties") or list(schema)
+        fields = view.get("displayProperties") or ([title] if view["type"] != "table" else list(schema))
 
         def prop(name):
             if name not in schema:
@@ -231,7 +275,16 @@ def make_base(views, schemas, folder, local_id, record_path, native_views):
             local["sort"] = [{"property": prop(s["property"]), "direction": DIRECTIONS[s["direction"]]}
                              for s in view["sorts"]]
         group = config.get("group_by")
-        if group:
+        if view["type"] != "table":
+            kind = view["type"]
+            layout = view.get("layout") or card_layout(kind, config, schema)
+            layout.update(kind=kind, sourceView=reference["id"], database=database_path)
+            local["type"] = "nebula-" + kind
+            local["nebulaLayout"] = {k: v for k, v in layout.items() if v is not None}
+            if layout.get("group"):
+                local["groupBy"] = {"property": prop(layout["group"]),
+                                    "direction": DIRECTIONS.get(layout["groupSort"], "ASC")}
+        elif group:
             mode = group["group_by"]
             if mode.get("group_by", "exact") != "exact":
                 raise ValueError("Unsupported Notion grouping mode: " + str(mode.get("group_by")))

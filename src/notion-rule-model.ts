@@ -1,12 +1,14 @@
+import {summarize} from './notion-aggregate';
 import {checkLocalReceipt, type ReceiptSpec} from './local-receipt';
 import {evaluateFormula, parseFormula, relationList, type RuleValue} from './notion-formula';
 
-type Property = {
-  type: string; nf_datetime?: boolean; nf_receipt?: ReceiptSpec; formula?: {expression: string};
+export type Rollup = {function: string; relation_property_name: string; rollup_property_name: string};
+export type RuleProperty = {
+  type: string; numberFormat?:string; nf_datetime?: boolean; nf_receipt?: ReceiptSpec; formula?: {expression: string};
   relation?: {data_source_id: string; dual_property?: {synced_property_name: string}};
-  rollup?: {function: string; relation_property_name: string; rollup_property_name: string};
+  rollup?: Rollup;
 };
-export type RuleSources = Record<string, {properties: Record<string, Property>}>;
+export type RuleSources = Record<string, {name?: string; folder?: string; properties: Record<string, RuleProperty>}>;
 export type RuleRow = {key: string; source: string; properties: Record<string, unknown>};
 export type RuleResult = {name: string; value: RuleValue} | {name: string; error: string};
 export const computed = (type: string) => type === 'formula' || type === 'rollup';
@@ -18,6 +20,16 @@ function links(value: unknown): string[] {
   return values;
 }
 
+function requireAvailable(row:RuleRow,name:string) {
+  const unavailable=row.properties.nf_unavailable_fields;
+  if (Array.isArray(unavailable) && unavailable.includes(name)) throw Error('这个字段尚未完整导入 ' + name);
+}
+
+function validateNumbers(value:RuleValue) {
+  if (Array.isArray(value)) value.forEach(validateNumbers);
+  else if (typeof value === 'number' && !Number.isFinite(value)) throw Error('计算结果不是有限数值');
+}
+
 // All results are transient. A missing, external or conflicting link makes its
 // rollup unavailable instead of contributing a plausible but incomplete total.
 export class NotionRuleModel {
@@ -27,7 +39,8 @@ export class NotionRuleModel {
   private computing = new Map<RuleRow, Set<string>>();
   private inverse = new Map<string, Map<string, Set<string>>>();
   constructor(readonly sources: RuleSources, private rows: RuleRow[],
-    private resolve: (reference: string, row: RuleRow) => string | undefined, private rich = false) {
+    private resolve: (reference: string, row: RuleRow) => string | undefined, private rich = false,
+    private observe?: (parent:string,child:string)=>void, private clock = new Date()) {
     for (const row of rows) {
       if (this.byKey.has(row.key)) throw Error('记录路径重复');
       this.byKey.set(row.key, row);
@@ -60,6 +73,7 @@ export class NotionRuleModel {
     this.inverse.set(cacheKey,index); return index;
   }
   private related(row: RuleRow, name: string) {
+    requireAvailable(row,name);
     const relation = this.sources[row.source].properties[name]?.relation;
     if (!relation) throw Error('缺少汇总关联字段');
     const members = new Set<string>();
@@ -82,26 +96,30 @@ export class NotionRuleModel {
     }
     return members;
   }
-  private rollup(row: RuleRow, p: Property): RuleValue {
+  private rollup(row: RuleRow, p: RuleProperty): RuleValue {
     const spec = p.rollup;
-    if (!spec || !['sum','show_original'].includes(spec.function)) throw Error('不支持的汇总方式');
+    if (!spec) throw Error('不支持的汇总方式');
     const members = this.related(row, spec.relation_property_name);
-    const values = Array.from(members, key => this.get(this.byKey.get(key)!, spec.rollup_property_name));
-    if (spec.function === 'show_original') return values;
-    let sum = 0;
-    for (const value of values) {
-      if (value === null || value === '') continue;
-      if (typeof value !== 'number' || !Number.isFinite(value)) throw Error('汇总字段包含非数值');
-      sum += value;
-    }
-    return sum;
+    const values = Array.from(members, key => {
+      this.observe?.(row.key,key);
+      return this.get(this.byKey.get(key)!, spec.rollup_property_name);
+    });
+    return summarize(spec.function, values);
   }
-  get(row: RuleRow, name: string): RuleValue {
+  get(row: RuleRow, name: string, end = false): RuleValue {
     const schema = this.sources[row.source]?.properties;
     if (!schema || !Object.hasOwn(schema, name)) throw Error('找不到字段 ' + name);
     const spec = schema[name], raw = row.properties[name];
+    if (!computed(spec.type)) requireAvailable(row,name);
+    if (end && spec.type==='date') {
+      const ranges=row.properties.nf_date_ranges;
+      if (ranges && typeof ranges==='object' && Object.hasOwn(ranges,name)) {
+        const range=(ranges as Record<string,{start?:unknown;end?:unknown}>)[name];
+        if (range?.start===raw && typeof range?.end==='string' && range.end) return range.end;
+      }
+    }
     if (!computed(spec.type) && !(spec.type === 'relation' && spec.relation)) {
-      if (spec.type === 'relation' || spec.type === 'multi_select' || spec.type === 'people') return links(raw);
+      if (spec.type === 'relation' || spec.type === 'multi_select' || spec.type === 'people' || spec.type === 'files') return links(raw);
       if (raw === undefined || raw === null) {
         if (spec.type === 'checkbox') return false;
         return ['title','rich_text','text','select','status'].includes(spec.type) ? '' : null;
@@ -118,9 +136,10 @@ export class NotionRuleModel {
       let value: RuleValue;
       if (spec.type === 'relation') {
         const members = this.related(row, name);
-        value = relationList([...members], (key, property) => {
+        value = relationList([...members], (key, property, end) => {
           if (!members.has(key)) throw Error('无效的关联记录');
-          return this.get(this.byKey.get(key)!, property);
+          this.observe?.(row.key,key);
+          return this.get(this.byKey.get(key)!, property,end);
         });
       } else if (spec.type === 'rollup') value = this.rollup(row, spec);
       else {
@@ -137,9 +156,9 @@ export class NotionRuleModel {
             return target;
           }),
         });
-        value = receiptStatus ?? evaluateFormula(parsed, property => this.get(row,property), undefined, this.rich);
+        value = receiptStatus ?? evaluateFormula(parsed, (property,end) => this.get(row,property,end), undefined, this.rich,undefined,this.clock);
       }
-      if (typeof value === 'number' && !Number.isFinite(value)) throw Error('计算结果不是有限数值');
+      validateNumbers(value);
       cache.set(name,value); return value;
     } finally {stack.delete(name);}
   }

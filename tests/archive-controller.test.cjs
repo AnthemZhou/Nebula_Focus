@@ -143,7 +143,12 @@ test('real plugin startup registers external archives only for desktop filesyste
           if(name==='./notion-rule-table')return {registerRuleTable(){}};
           if(name==='./note-text-color')return {registerTextColor(){}};
           if(name==='./notion-rule-view')return {registerNotionRules(){}};
+          if(name==='./notion-field-manager')return {registerFieldManager(){}};
           if(name==='./property-visibility')return {PropertyVisibility:class {installMenu(){return ()=>{};}}};
+          if(name==='./notion-live')return {LocalCalculations:class {register(){}}};
+          if(name==='./notion-page')return {registerNotionPages(){}};
+          if(name==='./notion-views')return {registerNotionViews(plugin){plugin.viewsReady=true;}};
+          if(name==='./notion-restore')return {registerNotionRestore(){}};
           if(name==='./record-relation-watch')return {RecordRelationWatch:class {register(){}}};
           if(name==='./page-sidebar')return {PageSidebar:class {
             onload(){this.indexedSettings={ribbon:!!this.ribbon,archives:!!this.archives,rightWorkspace:!!this.rightWorkspace};}
@@ -156,7 +161,32 @@ test('real plugin startup registers external archives only for desktop filesyste
         }});
       const plugin=new module.exports.default();plugin.app=f.plugin.app;
       plugin.installShortcutGuides=()=>{};plugin.syncTouchMode=()=>{};plugin.syncAppearanceDocuments=()=>{};
-      await plugin.onload();
+      if (desktop && local && !mobile) {
+        let finish;
+        plugin.loadData=()=>new Promise(resolve=>{finish=resolve;});
+        const starting=plugin.onload();
+        assert.equal(plugin.viewsReady,true,'a stalled cloud read must not hold up the view registry');
+        assert.equal(plugin.settingsAvailable,false);
+        await starting;
+        assert.equal(plugin.pageSidebar,undefined);
+        assert.equal(plugin.settingsAvailable,false);
+        finish({appearanceMode:'native'});
+        await new Promise(setImmediate);
+        assert.equal(plugin.active,false);
+        assert.equal(plugin.settingsAvailable,true);
+      } else {
+        await plugin.onload();
+      }
+      if (!desktop && mobile && !local) {
+        const gone=new module.exports.default();gone.app=f.plugin.app;
+        let finish;
+        gone.loadData=()=>new Promise(resolve=>{finish=resolve;});
+        const starting=gone.onload();
+        gone.disposed=true;
+        finish({appearanceMode:'native'});await starting;
+        assert.equal(gone.pageSidebar,undefined);
+        assert.equal(gone.settingsAvailable,false);
+      }
       assert.ok(f.commands.some(command=>command.id==='open-note-database'),'startup must complete past unrelated commands');
       assert.equal(f.commands.some(command=>command.id==='open-external-archives'),expected);
       assert.equal(!!plugin.pageSidebar.archives,expected);assert.deepEqual(f.nodeLoads,[]);

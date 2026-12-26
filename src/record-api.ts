@@ -1,7 +1,11 @@
+import {revision} from './record-revision';
 import {App, TFile, TFolder, getFrontMatterInfo, parseYaml, stringifyYaml} from 'obsidian';
 import {RecordError, object, recordFilter, recordSchema, safePath, validateFields, type RecordData, type RecordField} from './record-rules';
+import {planColumns} from './assistant-columns';
 import {noteSource} from './note-source';
 import {recordCalculations, recordRulesFile, type Computations} from './record-calculations';
+import {findRules, readSources} from './notion-rule-workspace';
+import {computed} from './notion-rule-model';
 import {dualFields, RELATION_PENDING, RecordRelations} from './record-relations';
 
 const MAX_BODY = 200_000;
@@ -10,15 +14,12 @@ const RELATION_UPDATE = 'nf_last_relation_update';
 type Snapshot = RecordData & {file: TFile; content: string};
 type Database = {file: TFile; source: string; base: Record<string, unknown>; view: Record<string, unknown>;
   filter: ReturnType<typeof recordFilter>; records: Snapshot[]; candidates: Snapshot[]; schema: ReturnType<typeof recordSchema>; calculations?: Computations};
+export type ChangePreview = {database: string; view: string; label: string; summary: string; path?: string};
 export type RecordResponse = {ok: true; result: unknown} | {ok: false; error: {code: string; message: string; details?: unknown}};
 const scalarText = (value: unknown, label: string, maximum = 1000) => {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw new RecordError('invalid_input', `${label} 不能为空，且不能超过 ${maximum} 字符`);
   return value;
 };
-async function revision(content: string): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
-  return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-}
 const canonical = (value: unknown): string => JSON.stringify(value, (_, item: unknown) => object(item) ?
   Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 function filename(title: string) {
@@ -71,7 +72,7 @@ export class RecordService {
         if (!this.enabled()) throw new RecordError('unavailable', '记录接口已停止');
         switch (input.action) {
           case 'databases': return this.databases(input);
-          case 'schema': {const db = await this.database(input); return this.describe(db);}
+          case 'schema': {const db = await this.database(input); return {...this.describe(db), schemaRevision: await revision(db.source), columns: db.view.order};}
           case 'query': {const db = await this.database(input); const query = typeof input.query === 'string' ? input.query.toLocaleLowerCase() : '';
             const records = db.records.filter(record => !query || this.title(record, db).toLocaleLowerCase().includes(query) || record.content.toLocaleLowerCase().includes(query));
             records.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -93,6 +94,63 @@ export class RecordService {
     } catch (error) {
       return {ok: false, error: error instanceof RecordError ? {code: error.code, message: error.message, details: error.details} :
         {code: 'operation_failed', message: error instanceof Error ? error.message : '操作失败'}};
+    }
+  }
+
+  /** Interactive actions never enter the serialized CLI request handler.
+   * The trusted confirmation callback lives in the plugin, not model JSON. */
+  async reviewChange(input: Record<string, unknown>, signal: AbortSignal,
+    confirm: (change: ChangePreview) => Promise<boolean>): Promise<RecordResponse> {
+    const active = () => {
+      if (!this.enabled() || signal.aborted) throw new RecordError('cancelled', '操作已停止');
+    };
+    try {
+      active();
+      if (input.vault !== this.app.vault.getName()) throw new RecordError('wrong_vault', '仓库不一致');
+      const db = await this.database(input);
+      const database = db.file.path, view = scalarText(db.view.name, 'view');
+      if (view !== input.view || await revision(db.source) !== input.schemaRevision)
+        throw new RecordError('database_changed', '视图已变化，请重新读取后再试');
+      const scope = {database, view};
+      const approve = async (preview: ChangePreview) => {
+        active();
+        if (!await confirm(preview)) throw new RecordError('cancelled', '已取消本次操作');
+        active();
+      };
+      if (input.action === 'delete') {
+        const target = this.target(db, input.path), path = target.path, title = this.title(target, db);
+        if (await revision(target.content) !== input.expectedRevision)
+          throw new RecordError('revision_conflict', '记录已变化，请重新读取后再试');
+        await approve({...scope, label: '移入回收站', summary: title, path});
+        return await this.queueWrite(async () => {
+          active();
+          await this.unchanged(db);
+          const current = await this.app.vault.read(target.file);
+          active();
+          if (this.app.vault.getFileByPath(path) !== target.file || target.file.path !== path ||
+              db.file.path !== database || current !== target.content)
+            throw new RecordError('revision_conflict', '确认期间记录已改变，未移入回收站');
+          await this.app.vault.trash(target.file, false);
+          return {ok:true, result:{...scope, title, path, trashed:true}};
+        });
+      }
+      const views = db.base.views as unknown[];
+      const plan = planColumns(db.source, views.indexOf(db.view), db.view, db.schema.titleProperty, input);
+      await approve({...scope, label:'确认修改视图', summary:plan.summary});
+      return await this.queueWrite(async () => {
+        active();
+        await this.unchanged(db);
+        await this.app.vault.process(db.file, current => {
+          active();
+          if (current !== db.source || db.file.path !== database || this.app.vault.getFileByPath(database) !== db.file)
+            throw new RecordError('database_changed', '确认期间视图发生变化，未修改');
+          return plan.result;
+        });
+        return {ok:true, result:{...scope, columns:plan.order, viewChange:plan.summary}};
+      });
+    } catch (error) {
+      return {ok:false, error: error instanceof RecordError ? {code:error.code, message:error.message} :
+        {code:'operation_failed', message:'无法完成操作，请检查数据库和目标笔记'}};
     }
   }
 
@@ -165,6 +223,18 @@ export class RecordService {
     }
     const settings = this.preferences(), options = object(settings.tagOptions) ? settings.tagOptions : {};
     const schema = recordSchema(base, view, records, filter, options, file.path);
+    // A newly added formula belongs to its source, including views in
+    // other .base files that predate the field and do not declare it.
+    const sourceId:unknown = schema.defaults.nf_source_collection;
+    if (typeof sourceId === 'string') {
+      const rules = (schema.folder && findRules(this.app,schema.folder+'/record.md')) || findRules(this.app,path);
+      if (rules) {
+        const spec = readSources(await this.app.vault.read(rules))[sourceId]?.properties;
+        if (spec) for (const field of schema.fields) {
+          if (computed(spec[field.key]?.type)) field.writable = false;
+        }
+      }
+    }
     return {file, source, base, view, filter, records, candidates, schema, calculations};
   }
   private describe(db: Database) {

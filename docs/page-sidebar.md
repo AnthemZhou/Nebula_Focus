@@ -10,13 +10,17 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 ### 浏览与整理
 
+- 点 **数据库** 浏览侧栏中可见的数据库。点旁边的定位图标可回到当前打开的页面，点 **全部收起** 折叠展开的分支。右边的 **…** 可切换排序、新建项目或打开原生文件列表。
+- 各分组标题可单独展开和收起。目录很长时，只为视口附近的记录创建按钮。方向键、Home、End 仍可遍历整个目录。
+- 手机的长标题自动换行。点行末 **…** 可置顶、返回上级或在选定目录中查找，无需长按。
+
 - `Project.md` 与 `Project/` 显示为一个 Project 入口。也识别文件夹内的同名笔记，例如 `Project/Project.md`。如果两种笔记同时存在，保留另一篇笔记的入口。
 - 页面树和置顶列表使用文档图标表示笔记，使用表格图标表示 `.base` 数据库和带记录索引的导入数据库首页。普通文件夹显示文件夹图标。行首箭头用来展开子项。
-- 侧栏按「置顶」「项目」「Database」「页面」分组。根目录中的文件夹及文件夹笔记归入「项目」，独立的根页面归入「页面」；项目内部仍沿用原来的父子关系，不复制或改动文件。
+- 侧栏按「置顶」「项目」「数据库」「页面」分组。根目录中的文件夹及文件夹笔记归入「项目」，独立的根页面归入「页面」；项目内部仍沿用原来的父子关系，不复制或改动文件。
 - 点击侧栏页面、置顶项或页面搜索结果，默认在主内容区打开；即使焦点位于右侧标签，也不替换右侧记录。桌面主区顶部只显示当前页面标题，不再排列多个标签；主区已有同一页面时复用，否则使用未固定的当前主标签。已有固定或恢复的原生标签保留在底层，不强制关闭；切回原生外观后恢复显示。桌面侧栏中键及原有「在新标签页打开」也遵循单一主页面规则，另提供明确的「在右侧新标签页打开」。点击箭头展开子页面，没有正文的文件夹点击名称时展开。手机普通点击复用当前或已有页面，固定标签仍保留，也可明确选择新标签打开。
 - 桌面与手机顶部右侧都使用放大镜打开独立搜索，包含「直接搜索」「标签」「书签」「文件列表」四种模式，不替换页面侧栏。查找包含收起的子页面，原页面树的展开与排序保持不变。桌面分类固定在面板底部，顶部无框输入，点击外部或按 Esc 关闭。iPhone 使用全屏搜索页：分类在顶部，结果区可滚动，底部胶囊输入框贴近软键盘，旁边为关闭按钮；查询非空时可用输入框内的清除按钮。关闭保留查询且不跳转页面。
 - 悬停行时点击图钉即可置顶或取消置顶；完整操作保留在右键菜单中。项目与页面共用独立的「置顶」区域，位于「项目」上方，有置顶内容时出现。原有收藏无需重新设置。置顶列表可独立排序：桌面拖动、Alt + ↑ / ↓，或在右键菜单中选择「上移 / 下移」；取消置顶只移除快捷入口。普通点击置顶行在主区打开，拖动结束不同时打开页面。
-- 桌面「新建页面」位于顶部提醒事项上方；手机使用底部靠右的紫色新建胶囊，左侧为圆形设置按钮。每端仅保留一个新建入口，用于创建根页面；行内 ＋ 或菜单中的「新建子页面」创建子笔记。
+- 桌面「新建页面」与「提醒事项」位于顶部；手机使用底部靠右的紫色新建胶囊，左侧为圆形设置按钮。每端仅保留一个新建入口，用于创建根页面；行内 ＋ 或菜单中的「新建子页面」创建子笔记。
 - 提醒事项入口可以改名：右键入口选择「重命名」，或点击提醒事项页面标题原位编辑；也可在插件设置中的「提醒事项 → 页面名称」输入后保存。名称只改变该功能页及入口的显示，不创建或重命名 Markdown 文件。
 - 默认使用手动排序。根级项目与独立页面分别在各自分组内排序，项目内部的文件夹和笔记仍共用同级顺序。桌面可直接拖动，也可使用 Alt + ↑ / ↓ 或行菜单的「上移 / 下移」。顺序、置顶、展开状态会在重载后保留。
 - 点击放大镜左侧的时钟切换「活动视图」。开启时按最近更新时间排序，列表右侧显示时间或日期。侧栏较窄时会为标题让出空间。再点一次恢复之前的排序。
@@ -36,7 +40,8 @@ Use the sidebar header to switch vaults, show recent updates or search. On deskt
 
 桌面面板最大为 820 × 560px，会随窗口收窄；输入与结果默认 14px，使用当前主题颜色。结果区域单独滚动，底部分类保持可见。手机使用至少 17px 字号，尊重用户设置的更大字号，并避让软键盘与安全区域。
 
-- 「直接搜索」匹配本地 Markdown 标题与正文，显示对应页面及路径。
+- 「直接搜索」先列出最近打开的笔记和数据库。输入标题或别名可查找页面，也可用「目录名 关键词」缩小范围。结果展示所在目录，便于分辨重名页面。
+- 正文查找跳过开头的 YAML。候选笔记多于 120 篇时，点「查找正文」开始。可查看进度、中途停止和重新查找。
 - 「标签」读取笔记正文与属性中的本地标签，从标签查找相关页面。
 - 「书签」只读 Obsidian 保存的书签配置，保留分组关系，不创建另一套书签或改写原配置。
 - 「文件列表」在面板内展开目录并浏览文件，不打开另一套原生侧栏。
@@ -71,13 +76,17 @@ The page sidebar is built into Nebula Focus. Settings → Nebula Focus → 更�
 
 ### Browsing and organization
 
+- Select Databases to browse visible databases, use the target icon to locate the active note, or collapse expanded folders. The **…** menu contains sorting, creation and native file explorer actions.
+- Each section can be collapsed independently. Long directories create controls for nearby rows on demand. Arrow keys, Home and End still traverse the complete outline.
+- Long titles wrap on phones. The **…** button on a row offers pinning, parent navigation and search within that branch.
+
 - `Project.md` and `Project/` share one Project entry. Internal folder notes such as `Project/Project.md` are also recognized. If both notes exist, the second note remains accessible.
 - In the tree and pinned list, a document icon marks a note and a table icon marks a `.base` database or an imported database home with a record index. Folders have a folder icon. Use the arrow next to an entry to expand its children.
-- The sidebar groups entries under **置顶** (Pinned), **项目** (Projects), **Database** and **页面** (Pages). Root folders and folder notes appear under Projects; standalone root pages appear under Pages. Children retain their existing hierarchy, without copying or modifying files.
+- The sidebar groups entries under **置顶** (Pinned), **项目** (Projects), **数据库** (Databases) and **页面** (Pages). Root folders and folder notes appear under Projects; standalone root pages appear under Pages. Children retain their existing hierarchy, without copying or modifying files.
 - Sidebar pages, pins and page-search results open in the main content region, without replacing right-hand records even when a right-hand tab has focus. Desktop shows only the current page title at the top of the main region instead of a row of tabs. An existing main-region page is reused; otherwise the current unpinned main tab is used. Existing pinned and restored native tabs remain underneath rather than being forcibly closed, and return to view in native appearance. Desktop middle-click and the existing Open in new tab action also follow the single-main-page rule; an explicit Open in new right-hand tab action remains available. Arrows expand children; folder-only entries expand on title clicks. Mobile normal clicks reuse the current or an existing page while preserving pinned tabs; an explicit new-tab action is also available.
 - Desktop and mobile use a top-right magnifier for Direct Search, Tags, Bookmarks and Files modes, without replacing the page sidebar. Search includes collapsed descendants without changing tree expansion or ordering. Desktop keeps a borderless top input and bottom categories; outside click or Escape closes it. iPhone uses a full-screen search page with top categories, scrolling results and a bottom capsule input beside a close button, above the software keyboard. A clear button appears inside a nonempty input. Closing preserves the query without navigating away.
 - Use the row pin action to pin or unpin a page or project; full actions remain in its context menu. Pinned entries share a dedicated section above Projects, shown when it has entries. Existing favorites need no setup. Reorder pins independently with desktop dragging, Alt + ↑ / ↓, or Move up / Move down in the context menu. Unpinning only removes the shortcut. Clicking a pinned row opens its page in the main region; finishing a drag does not also open it.
-- Desktop keeps New page above Reminders. Mobile uses a purple New page capsule at the bottom right, with a circular Settings control on its left. Each platform has one root-page creation entry; the row's plus button or menu creates a child page.
+- Desktop groups New page and Reminders at the top. Mobile uses a purple New page capsule at the bottom right, with a circular Settings control on its left. Each platform has one root-page creation entry; the row's plus button or menu creates a child page.
 - Reminders can be renamed: right-click its entry and choose Rename, edit the heading directly on the Reminders page, or save a Page name in the Reminders settings group. This changes the feature page and sidebar label without creating or renaming a Markdown file.
 - Manual sorting is the default. Root projects and standalone pages reorder within their own groups; folders and notes inside a project still share one sibling order. On desktop, drag rows, use Alt + ↑ / ↓, or use the row menu to move items. Ordering, pins and expanded state survive reloads.
 - Use the clock beside Search to toggle Activity view. It sorts by last update and displays times or dates when space permits. Click again to return to the previous sort order.
@@ -97,7 +106,8 @@ Direct Search shows title and body matches in separate groups. Each group and th
 
 The desktop panel is up to 820 × 560px and shrinks with the window. Input and results default to 14px and follow the current theme. Results scroll independently while the bottom modes stay visible. Mobile uses at least 17px, respects larger user text settings, and fits around the software keyboard and safe areas.
 
-- Direct Search matches local Markdown titles and body text, showing the corresponding pages and paths.
+- Direct Search shows recent notes and databases. Match a title or alias, or narrow results with a parent name and keyword. Breadcrumbs distinguish notes with the same name.
+- Body search skips YAML frontmatter. When more than 120 candidate notes remain, start the search explicitly. You can track its progress, stop it or retry.
 - Tags reads local tags from note content and properties to find related pages.
 - Bookmarks reads Obsidian's saved bookmark configuration and retains groups without creating a separate bookmark collection or changing the configuration.
 - Files expands folders and browses files inside the panel instead of opening another native sidebar.

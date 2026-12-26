@@ -19,6 +19,12 @@ python3 scripts/import-notion-backup.py \
 
 Extract Notion's Markdown & CSV export into its own vault folder. Use the folder context menu or the command for the active exported page to promote verified CSV fields to frontmatter. Existing frontmatter and files without export UUIDs are skipped. Unmatched property paragraphs remain in the body. CSV strings retain their original spelling. The schema-backed bundle below supports typed records, computed snapshots and resolved relations.
 
+## 本地计算与视图 / Local calculations and views
+
+带公式表达式、汇总定义和关联目标的结构化数据可生成本地规则。启用 Nebula Focus 后，修改源字段会更新关联结果。缺少定义时保留导入值。普通 Markdown 与 CSV 中的数值无法唯一确定原始表达式。已有配套备份的库可通过命令面板恢复受支持的视图。配套的数据库模板在「模板」子目录内，可以从主数据库中创建新记录。详见[本地公式、汇总与卡片视图](local-notion-views.md)。
+
+A structured bundle with formula expressions, rollup definitions and relation targets can produce local calculation rules. Results without definitions remain snapshots. See [local calculations and views](local-notion-views.md#english-quick-start).
+
 ## Bundle contract / 输入格式
 
 The caller collects schemas and rows before importing. IDs may be UUIDs, Notion page URLs or `collection://` source URLs. A complete export is not required; unresolved related records remain their original Notion URLs and appear in the report.

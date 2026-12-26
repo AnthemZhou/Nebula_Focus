@@ -2,14 +2,14 @@ import type {App, TFile} from 'obsidian';
 import {parseDocument, isMap, isScalar, type Node} from 'yaml';
 import {NotionRuleModel, type RuleRow} from './notion-rule-model';
 import type {RuleValue} from './notion-formula';
-import {readSources, resolveRuleLink, ruleFiles} from './notion-rule-workspace';
+import {belongsToSource, readSources, resolveRuleLink, ruleFiles} from './notion-rule-workspace';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // Different sum orders can differ in the final few IEEE-754 bits. Preserve a
 // source value that is already equal to machine precision.
-function equivalentCalculation(a: unknown, b: RuleValue): boolean {
+export function equivalentCalculation(a: unknown, b: RuleValue): boolean {
   if (typeof a === 'number' && typeof b === 'number')
-    return Math.abs(a-b) <= Math.max(Math.abs(a),Math.abs(b)) * Number.EPSILON * 4;
+    return Math.abs(a-b) <= Math.max(Math.abs(a),Math.abs(b)) * Number.EPSILON * 32;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && b.every((v,i) => equivalentCalculation(a[i],v));
   return a === b;
 }
@@ -95,7 +95,7 @@ async function materialize(app: App, rules: TFile, files: TFile[], enabled: () =
     }
     const data = readDocument(match[2]).toJS() as Record<string,unknown>;
     const source = data.nf_source_collection;
-    if (typeof source !== 'string' || !Object.hasOwn(sources,source)) continue;
+    if (!belongsToSource(rules,sources,source,file.path)) continue;
     if (typeof data.nf_source_id === 'string' && data.nf_source_id) {
       if (ids.has(data.nf_source_id)) throw Error('记录来源 ID 重复：' + file.path);
       ids.add(data.nf_source_id);

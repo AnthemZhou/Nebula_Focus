@@ -2,11 +2,18 @@ import {registerTextColor} from './note-text-color';
 import {RULES_FILE} from './notion-rule-workspace';
 import {NativeFormulaCells} from './native-formula-cells';
 import {RecordService} from './record-api';
+import {LocalCalculations} from './notion-live';
+import {createLocalBase} from './notion-new-base';
+import {registerFieldManager} from './notion-field-manager';
 import {RecordRelationWatch} from './record-relation-watch';
+import {registerNotionRestore} from './notion-restore';
+import {registerNotionPages} from './notion-page';
+import {registerNotionViews} from './notion-views';
 import {registerRuleTable} from './notion-rule-table';
 import {registerNotionRules} from './notion-rule-view';
 import {registerNotionExport} from './notion-export';
 import {RecordingAssistant} from './assistant';
+import {watchMobileVersion} from './mobile-version';
 import type {AssistantConfig} from './assistant-engine';
 import {HoverHints} from './hover-hints';
 import {OverflowFades} from './overflow-fades';
@@ -136,13 +143,43 @@ export default class NebulaFocus extends Plugin {
 
   async onload() {
     const coldStart = !this.app.workspace.layoutReady;
+    // Register Bases types before the workspace restores open tabs. On a
+    // cloud drive, fetching data.json alone can take several minutes.
+    this.settingsAvailable = false;
+    registerRuleTable(this);
+    registerNotionViews(this, () => this.records());
+    registerNotionPages(this);
+    registerNotionRestore(this, () => this.records());
+    registerNotionRules(this);
+    registerFieldManager(this, () => this.records());
+    new RecordRelationWatch(this.app, () => this.records()).register(this);
+    new LocalCalculations(this.app, () => this.records()).register(this);
+    const ready = this.loadPresentation(coldStart);
+    let timer:number|undefined;
+    try {
+      const started = await Promise.race([
+        ready.then(()=>true),
+        new Promise<boolean>(resolve=>{timer=window.setTimeout(()=>resolve(false),450);}),
+      ]);
+      if (!started) {
+        // Never save default preferences over a file that is still arriving.
+        // loadPresentation resumes once, unless the plugin was unloaded.
+        void ready.catch(()=>{
+          if (!this.disposed) new Notice('数据库视图已就绪，界面设置加载失败。请检查同步后重新启用插件。');
+        });
+      }
+    } finally {window.clearTimeout(timer);}
+  }
+
+  private async loadPresentation(coldStart:boolean) {
     try {
       const saved: unknown = await this.loadData();
+      if (this.disposed) return;
       if (record(saved) && !Array.isArray(saved)) this.uiSettings = saved;
+      this.settingsAvailable = true;
     } catch {this.settingsAvailable = false;}
     if (this.disposed) return;
     this.factoryRestores.push(this.propertyVisibility.installMenu());
-    registerRuleTable(this);
     this.active = this.uiSettings.appearanceMode !== 'native';
     this.mobileDrawer = this.addChild(new MobileDrawerSurface(this, this.active));
     this.hoverHints = this.addChild(new HoverHints(this, this.active));
@@ -150,8 +187,6 @@ export default class NebulaFocus extends Plugin {
     registerFinanceMigration(this);
     this.installShortcutGuides();
     registerNotionExport(this);
-    registerNotionRules(this);
-    new RecordRelationWatch(this.app, () => this.records()).register(this);
     registerTextColor(this);
     this.addCommand({id: 'open-note-database', name: '打开当前笔记的数据视图',
       checkCallback: checking => {
@@ -185,6 +220,10 @@ export default class NebulaFocus extends Plugin {
     this.nativeTitleSync = this.addChild(new NativeTitleSync(this, this.active, file => this.pageSidebar?.databaseTitle(file)));
     this.recordingAssistant = this.addChild(new RecordingAssistant(this, this.records(), () => this.uiSettings.assistant, config => this.saveAssistantConfig(config)));
     this.pageSidebar.assistant = this.recordingAssistant;
+    this.pageSidebar.createCalculatedBase = path=>this.records().queueWrite(()=>createLocalBase(this.app,path));
+    this.addCommand({id:'new-calculated-base',name:'新建本地计算数据库',callback:()=>{
+      this.pageSidebar?.promptCreate('database',undefined,true);
+    }});
     this.pageSidebar.onCatalogChange = () => this.nativeTitleSync?.queueRefresh();
     this.pageSidebar.rightWorkspace = this.rightWorkspace;
     this.pageSidebar.openReminders = () => this.reminders!.open();
@@ -251,6 +290,7 @@ export default class NebulaFocus extends Plugin {
       hotkeys: [APPEARANCE_HOTKEY], callback: () => this.setAppearance(!this.active)});
     this.app.workspace.onLayoutReady(() => {
       if (this.disposed) return;
+      if (Platform.isPhone) watchMobileVersion(this, document);
       this.installFactories(); this.schedule(); this.prepareNoteDatabase(this.app.workspace.getActiveFile());
     });
     this.registerEvent(this.app.workspace.on('layout-change', () => this.schedule()));
@@ -322,7 +362,7 @@ export default class NebulaFocus extends Plugin {
       if (!this.active || this.disposed) return;
       let needsDiscovery = false;
       for (const r of records) {
-        if (!nativeElement(r.target) || r.target.closest('.bui-presentation, .bui-page-sidebar')) continue;
+        if (!nativeElement(r.target) || r.target.closest('.bui-presentation, .bui-page-sidebar, .bui-ai-dock-host, .bui-ai-focus')) continue;
         // Per-table render hooks already finish virtual row decoration before
         // paint. Scrolling must not schedule another workspace scan 70ms later.
         if (this.tableRender.owns(r.target)) continue;

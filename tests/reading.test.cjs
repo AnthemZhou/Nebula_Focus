@@ -788,12 +788,27 @@ test('font preferences share the settings queue, preserve native mode and never 
 
 test('unloading during settings load cannot resurrect decorations or listeners', async () => {
   const f = fixture();
+  const registered=[],cleanup=[],ready=[];
+  Object.assign(f.plugin,{
+    registerBasesView(type){registered.push(type);},addCommand(){},
+    registerMarkdownCodeBlockProcessor(){},registerMarkdownPostProcessor(){},
+    registerEvent(){},register(fn){cleanup.push(fn);},
+  });
+  f.app.workspace.on=()=>({});
+  f.app.workspace.onLayoutReady=fn=>ready.push(fn);
   let resolve;
   f.plugin.loadData = () => new Promise(done => { resolve = done; });
   const loading = f.plugin.onload();
+  assert.ok(registered.includes('nebula-gallery'));
+  assert.ok(registered.includes('nebula-board'));
+  const registrations=registered.length;
   f.plugin.onunload();
+  for (const fn of cleanup.reverse()) fn();
+  for (const fn of ready) fn();
   resolve({tagOptionOrder: {}});
   await loading;
+  assert.equal(registered.length,registrations);
+  assert.equal(f.plugin.settingsAvailable,false);
   assert.equal(f.doc.body.classList.contains('bui-enabled'), false);
   assert.equal(f.plugin.adapters.size, 0);
   assert.equal(f.plugin.disposed, true);

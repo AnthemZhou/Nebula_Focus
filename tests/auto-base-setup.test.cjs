@@ -204,3 +204,29 @@ test('a replaced source or a newly synced folder cannot produce a stale single-n
   assert.deepEqual(await f.setup.ensure(source),[]);assert.deepEqual(f.writes,[]);
  }
 });
+test('imported records reuse their source database in structured and legacy folders',async()=>{
+ for (const [folder,path] of [['Library','Library.base'],['Root/Records/my-id','Root/Bases/my-id.base']]) {
+  const f=fixture(), note=f.add(folder+'/One.md','---\n'+JSON.stringify({nf_source_collection:'my-id',nf_source_id:'abc'})+'\n---\nContent');
+  const base=f.add(path,JSON.stringify({views:[{nebulaRecords:{folder,defaults:{nf_source_collection:'my-id'}}}]}));
+  assert.deepEqual(await f.setup.ensure(note),[base]);
+  assert.deepEqual(f.writes,[]);
+ }
+});
+test('imported standalone pages never spawn a self database on open but support the explicit command',async()=>{
+ const f=fixture(), note=f.add('Pages/One.md','---\n{"nf_source_id":"abc"}\n---\nContent');
+ assert.deepEqual(await f.setup.ensure(note),[]);
+ assert.deepEqual(f.writes,[]);
+ const [base]=await f.setup.ensure(note,true);
+ assert.equal(base.path,'Nebula Views/Pages/One.base');
+});
+test('an imported row cannot claim a different database with a matching folder name',async()=>{
+ const f=fixture(), note=f.add('Library/One.md','---\n{"nf_source_collection":"my-id"}\n---\nText');
+ f.add('Library.base',JSON.stringify({views:[{nebulaRecords:{folder:'Library',defaults:{nf_source_collection:'other'}}}]}));
+ assert.deepEqual(await f.setup.ensure(note),[]);
+ assert.deepEqual(f.writes,[]);
+});
+test('opening a local database template does not create a duplicate base',async()=>{
+ const f=fixture(),template=f.add('Books/模板/One.md','---\n{"nf_template_for":"books"}\n---\nContent');
+ assert.deepEqual(await f.setup.ensure(template),[]);
+ assert.deepEqual(f.writes,[]);
+});
