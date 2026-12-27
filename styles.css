@@ -1,5 +1,5 @@
 /* Probe only this stylesheet on explicit version checks, even in native mode. */
-.bui-build-probe { --nebula-focus-css-version: 1.12.0; }
+.bui-build-probe { --nebula-focus-css-version: 1.12.1; }
 .bui-build-status:not(:empty) {
   margin-top: 8px;
   color: var(--text-normal);

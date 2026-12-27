@@ -1,6 +1,6 @@
-# Nebula Focus 1.12.0 · 操作指南
+# Nebula Focus 1.12 · 操作指南
 
-[中文](#中文) · [English](#english) · [下载 1.12.0](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.12.0)
+[中文](#中文) · [English](#english) · [下载 1.12.1](https://github.com/AnthemZhou/Nebula_Focus/releases/tag/1.12.1)
 
 ## 中文
 

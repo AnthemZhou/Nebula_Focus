@@ -135,6 +135,23 @@ test('device check reads a single manifest in the selected plugin folder and cle
   assert.deepEqual(reads, ['custom/plugins/nebula-focus/manifest.json', '.obsidian-phone/plugins/nebula-focus/manifest.json']);
 });
 
+test('WebKit CSS token separators preserve the detected version without masking missing or stale styles', async () => {
+  const target = withManifest(async () => JSON.stringify(manifest));
+  const check = css => checkBuild(target, {
+    body: {createSpan: () => ({remove() {}})},
+    defaultView: {setTimeout, clearTimeout, getComputedStyle: () => ({getPropertyValue: () => css})},
+  });
+  const webkit = version => version.replace(/^(\d+\.\d+)(?=\.)/, '$1/**/');
+  assert.match(await check(webkit(runningVersion)), /本机版本一致/);
+  const stale = '1.12.0';
+  const report = await check('  ' + webkit(stale) + '  ');
+  assert.ok(report.includes('当前样式　' + stale));
+  assert.match(report, /版本不一致/);
+  for (const invalid of ['', '1.1/**/2.0', '1.12/*x*/.0', '1.12/**/.0/**/', '1.12/**/.']) {
+    assert.match(await check(invalid), /当前样式　未识别/);
+  }
+});
+
 test('missing files, cloud timeouts and mismatched program, CSS or manifests never report a successful update', async () => {
   for (const data of ['{', null, '{}', '{"id":"other","version":"1.2.3"}', JSON.stringify({...manifest, version: 'not a version'})]) {
     assert.equal(await installedVersion(withManifest(async () => data), globalThis), undefined);

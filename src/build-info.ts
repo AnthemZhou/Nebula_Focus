@@ -12,7 +12,10 @@ function activeStyles(doc:Document) {
   probe.hidden=true;
   try {
     const css=doc.defaultView?.getComputedStyle(probe).getPropertyValue('--nebula-focus-css-version').trim();
-    return valid(css)?css:undefined;
+    // WebKit can serialize the adjacent numeric tokens in 1.12.0 as 1.12/**/.0.
+    // Accept only the empty CSS separator at the patch boundary.
+    const detected=css?.replace(/^(\d+\.\d+)\/\*\*\/(?=\.\d)/, '$1');
+    return valid(detected)?detected:undefined;
   } finally {probe.remove();}
 }
 
